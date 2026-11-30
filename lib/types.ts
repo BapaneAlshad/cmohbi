@@ -1,4 +1,4 @@
-export type ViewName = "dashboard" | "campaigns" | "brands" | "todo" | "calendar" | "tools-lan" | "tools-drive" | "tools-settings" | "tools" | "requests" | "partners" | "influencers" | "analytics" | "social-hub" | "account" | "users" | "admin-notes";
+export type ViewName = "dashboard" | "campaigns" | "brands" | "todo" | "calendar" | "tools-lan" | "tools-drive" | "tools-gaji-gueh" | "tools-settings" | "tools" | "requests" | "partners" | "influencers" | "analytics" | "social-hub" | "account" | "users" | "admin-notes";
 export type WorkspaceRole = "owner" | "admin" | "member" | "viewer";
 export type SocialPlatform = "instagram" | "facebook" | "threads" | "tiktok";
 export type SocialInboxKind = "comment" | "message";

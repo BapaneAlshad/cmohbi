@@ -1,0 +1,464 @@
+.view {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+}
+
+.view > :global(.page-heading) {
+  margin-bottom: 8px;
+}
+
+.view :global(.card) {
+  min-width: 0;
+}
+
+.setup {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.sectionTitle,
+.actions,
+.fileControl {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sectionTitle svg {
+  flex: none;
+}
+
+.actions {
+  flex-wrap: wrap;
+}
+
+.fileControl {
+  margin-bottom: 12px;
+}
+
+.fileControl span {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted-dark);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.importForm,
+.settingsFields {
+  display: grid;
+  align-items: end;
+  gap: 10px;
+}
+
+.importForm {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+
+.settingsFields {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .65fr);
+}
+
+.importForm select,
+.settingsFields input,
+.settingsFields select {
+  min-width: 0;
+  min-height: 38px;
+}
+
+.importNote,
+.empty {
+  color: var(--muted-dark);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.importNote {
+  margin: 12px 0 0;
+  overflow-wrap: anywhere;
+}
+
+.error {
+  color: var(--coral);
+}
+
+.recapInfo {
+  display: grid;
+  grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr) minmax(0, .55fr);
+  gap: 12px;
+  margin: 12px 0 0;
+  padding: 11px 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.recapInfo dt,
+.summary dt {
+  color: var(--muted-dark);
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.recapInfo dd,
+.summary dd {
+  margin: 4px 0 0;
+  color: var(--ink);
+  font-weight: 650;
+  overflow-wrap: anywhere;
+}
+
+.recapInfo dd {
+  font-size: 12px;
+}
+
+.view .tableCard {
+  padding: 0;
+  overflow: hidden;
+}
+
+.tableHeader {
+  align-items: center;
+  flex-wrap: wrap;
+  margin: 0;
+  padding: 16px 20px;
+}
+
+.scrollHint {
+  display: none;
+}
+
+.attendanceScroll {
+  max-height: 500px;
+  overflow: auto;
+  scrollbar-width: thin;
+}
+
+.attendanceScroll:focus-visible {
+  outline: 2px solid var(--purple);
+  outline-offset: -2px;
+}
+
+.attendanceTable {
+  min-width: 890px;
+}
+
+.detailTable {
+  min-width: 560px;
+}
+
+.attendanceTable thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.attendanceTable th,
+.attendanceTable td,
+.detailTable th,
+.detailTable td {
+  border-top: 1px solid var(--line);
+}
+
+.attendanceTable th,
+.attendanceTable td {
+  padding: 7px 11px;
+}
+
+.attendanceTable th:first-child,
+.detailTable th:first-child {
+  padding-left: 20px;
+}
+
+.attendanceTable tbody th,
+.detailTable tbody th {
+  color: var(--ink);
+  background: transparent;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: normal;
+  text-transform: none;
+}
+
+.attendanceTable select {
+  min-width: 172px;
+}
+
+.attendanceTable input[type="time"] {
+  min-width: 112px;
+}
+
+.attendanceTable select,
+.attendanceTable input[type="time"] {
+  padding: 6px 7px;
+}
+
+.attendanceTable input:disabled {
+  opacity: .55;
+}
+
+.checkbox {
+  width: 16px;
+  height: 16px;
+  margin: 0;
+  vertical-align: middle;
+  accent-color: var(--purple);
+}
+
+.attendanceTable .holiday {
+  background: var(--surface-subtle);
+}
+
+.attendanceTable .center {
+  text-align: center;
+  white-space: nowrap;
+}
+
+.attendanceTable .numeric,
+.detailTable .numeric {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.empty {
+  margin: 0;
+  padding: 16px 20px;
+  border-top: 1px solid var(--line);
+}
+
+.summary {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.summary .total {
+  grid-column: 1 / -1;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 15px 16px;
+  background: var(--green-soft);
+  border: 1px solid color-mix(in srgb, var(--green) 20%, transparent);
+  border-radius: var(--radius-md, 10px);
+}
+
+.total dt,
+.total dd {
+  margin: 0;
+  color: var(--green);
+}
+
+.total dd {
+  font-size: clamp(20px, 2.5vw, 27px);
+  letter-spacing: -.035em;
+}
+
+.metric {
+  padding: 12px;
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+}
+
+.metric dd {
+  font-size: 14px;
+}
+
+.metric .metricDetail {
+  color: var(--muted-dark);
+  font-size: 10px;
+  font-weight: 500;
+}
+
+.formula {
+  margin-top: 16px;
+  padding: 12px;
+  color: var(--muted-dark);
+  background: var(--surface-subtle);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm, 8px);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.formula summary {
+  color: var(--ink);
+  font-weight: 650;
+  cursor: pointer;
+}
+
+.formula ul {
+  margin: 8px 0 0;
+  padding-left: 18px;
+}
+
+.formula p {
+  margin: 6px 0 0;
+}
+
+.formula strong {
+  color: var(--ink);
+}
+
+.print {
+  display: none;
+}
+
+@media screen and (max-width: 1040px) {
+  .scrollHint {
+    display: inline;
+  }
+
+  .setup {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 760px) {
+  .summary {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 580px) {
+  .summary {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .metric {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: baseline;
+    gap: 3px 8px;
+  }
+
+  .metric dd {
+    margin: 0;
+    text-align: right;
+  }
+
+  .metric .metricDetail {
+    grid-column: 2;
+  }
+
+  .settingsFields {
+    grid-template-columns: minmax(0, 1.3fr) minmax(0, 1fr);
+  }
+
+  .settingsFields > :first-child {
+    grid-column: 1 / -1;
+  }
+
+  .attendanceScroll {
+    max-height: 420px;
+  }
+
+  .tableHeader {
+    padding-inline: 16px;
+  }
+}
+
+@media (max-width: 380px) {
+  .importForm {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media print {
+  @page gaji-gueh-report {
+    size: A4 portrait;
+    margin: 14mm;
+  }
+
+  :global(body):has(> .print) {
+    margin: 0;
+    background: #fff;
+    color-scheme: light;
+  }
+
+  :global(body):has(> .print) > :not(.print) {
+    display: none !important;
+  }
+
+  .print {
+    --ink: #171717;
+    --muted: #535760;
+    --muted-dark: #3f434b;
+    --surface-subtle: #f5f6f7;
+    --line: #d9dce0;
+    --green: #134a34;
+    --green-soft: #edf6f2;
+    display: block;
+    color: var(--ink);
+    page: gaji-gueh-report;
+  }
+
+  .printHeader {
+    margin-bottom: 18px;
+  }
+
+  .printHeader h1 {
+    margin: 0 0 4px;
+    font-size: 22pt;
+  }
+
+  .printHeader p {
+    margin: 0 0 4px;
+    color: var(--muted-dark);
+  }
+
+  .print .summary {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .print .metric {
+    display: block;
+  }
+
+  .print .metric dd {
+    margin-top: 4px;
+    text-align: left;
+  }
+
+  .print .formula h2,
+  .printDetails h2 {
+    margin: 0 0 8px;
+    font-size: 13pt;
+  }
+
+  .printDetails {
+    break-before: page;
+  }
+
+  .printDetails :global(.table-wrap) {
+    overflow: visible;
+  }
+
+  .printDetails .detailTable {
+    min-width: 0;
+  }
+
+  .printDetails thead {
+    display: table-header-group;
+  }
+
+  .printDetails tr,
+  .print .metric,
+  .print .formula {
+    break-inside: avoid;
+  }
+
+  .printDetails th,
+  .printDetails td {
+    padding: 6px 9px;
+  }
+}
