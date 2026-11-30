@@ -13,7 +13,7 @@ import { CampaignWorkspace } from "./campaign/campaign-workspace";
 import { campaignPeriodLabel } from "@/lib/campaign-form";
 import { formatDisplayDate, formatDisplayDateTime, formatTaskDeadline } from "@/lib/date-format";
 import { displayInfluencerBookingStatus, displayInfluencerPaymentStatus, influencerBookingStatusTone, influencerPaymentStatusTone } from "@/lib/campaign-influencer";
-import { canManageUsers, accessLevels } from "@/lib/user-management";
+import { canManageUsers, accessLevels, userAccessLevel } from "@/lib/user-management";
 import { userAvatarExtension, validateUserAvatar } from "@/lib/user-avatar";
 import { TaskAssigneeAvatars, TaskAssigneePicker, taskAssigneeIds, taskAssigneeNames } from "./task-assignees";
 import { isMemberDashboard, memberCampaigns, memberDashboardNotes, memberDashboardTasks } from "@/lib/member-dashboard";
@@ -596,9 +596,10 @@ export function AccountView({ data, identity = { name: "Super Admin", username: 
       setUploadingAvatar(false);
     }
   };
-  const accessLabel = canManageUsers(identity) ? "Super Admin" : identity.accessRole === "viewer" ? "Viewer" : "Anggota tim";
+  const accessLevel = accessLevels.find((level) => level.value === userAccessLevel(identity));
+  const accessLabel = accessLevel?.label || "Anggota tim";
   return <><PageHeading kicker="Akun / Keamanan" title="Akun & keamanan" description="Informasi akun dan keamanan akses Anda." action={<button className="button button-danger" onClick={() => notify("logout")}><Icon name="log-out" size={15} />Keluar</button>} />
     <div className="account-grid"><div className="card profile-card"><div className="profile-avatar"><Avatar name={identity.name} src={identity.avatarUrl} /></div><button type="button" className="button button-soft button-sm profile-avatar-change" onClick={() => avatarInput.current?.click()} disabled={uploadingAvatar || !uploadOwnAvatar}><Icon name="image" size={13} />{uploadingAvatar ? "Mengunggah…" : "Ganti foto profil"}</button><input ref={avatarInput} type="file" accept="image/png,image/jpeg,image/webp" aria-label="Pilih foto profil baru" hidden disabled={uploadingAvatar} onChange={(event) => { void uploadAvatar(event.target.files?.[0]); event.target.value = ""; }} />{avatarError && <p className="campaign-form-error profile-avatar-error" role="alert">{avatarError}</p>}<h2>{identity.name}</h2><div className="role">{identity.role}{identity.role !== accessLabel ? ` · ${accessLabel}` : ""}</div><div className="profile-mail">@{identity.username}</div><p className="profile-managed-note">Anda dapat mengganti foto sendiri. Data akun lainnya dikelola oleh Super Admin.</p><div className="profile-stat"><div><strong>{data.campaigns.filter((campaign) => (campaign.lifecycleStatus || "active") === "active").length}</strong><span>Campaign aktif</span></div><div><strong>{data.tasks.filter((task) => task.status === "Done").length}</strong><span>Task selesai</span></div></div><div className="profile-actions"><button className="button button-ghost button-sm" onClick={() => openModal("password")}>Ganti PIN</button></div></div>
-      <div className="card"><div className="card-header"><div><h2 className="card-title">Akses akun Anda</h2><p className="card-subtitle">{accessLevels.find((level) => level.value === identity.accessRole)?.label || accessLabel}</p></div></div><p className="card-subtitle">{accessLevels.find((level) => level.value === identity.accessRole)?.description}</p>{canManageUsers(identity) && <button className="button button-primary" style={{ marginTop: 18 }} onClick={() => navigate("users")}><Icon name="users" size={14} />Buka Manajemen User</button>}</div></div>
+      <div className="card"><div className="card-header"><div><h2 className="card-title">Akses akun Anda</h2><p className="card-subtitle">{accessLabel}</p></div></div><p className="card-subtitle">{accessLevel?.description}</p>{canManageUsers(identity) && <button className="button button-primary" style={{ marginTop: 18 }} onClick={() => navigate("users")}><Icon name="users" size={14} />Buka Manajemen User</button>}</div></div>
   </>;
 }

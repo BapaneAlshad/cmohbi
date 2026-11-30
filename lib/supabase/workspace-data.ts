@@ -133,7 +133,7 @@ export async function loadWorkspaceData(
   const [campaignResult, taskResult, memberResult, bookingResult, themeResult, accountResult, metricResult, postResult, inboxResult, requestResult, influencerResult, influencerSocialAccountResult, influencerRateCardResult, transactionResult, brandResult, brandMenuResult, notificationResult, campaignMembersResult, campaignNotesResult, adminNotesResult, adminNoteRecipientsResult, campaignExpenseResult] = await Promise.all([
     client.from("campaigns").select("*,campaign_members(user_id)").eq("workspace_id", workspaceId).order("created_at", { ascending: false }),
     client.from("tasks").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: true }),
-    client.from("workspace_members").select("user_id, role").eq("workspace_id", workspaceId),
+    client.from("workspace_members").select("*").eq("workspace_id", workspaceId),
     client.from("influencer_bookings").select("*").eq("workspace_id", workspaceId).order("scheduled_at", { ascending: true }),
     client.from("campaign_influencer_themes").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: true }),
     client.from("social_accounts").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: true }),
@@ -458,6 +458,7 @@ export async function loadWorkspaceData(
         whatsapp: profile?.whatsapp ?? "",
         role: profileJobTitle(profile?.job_title || (["owner", "admin"].includes(member.role) ? "Super Admin" : "Anggota tim")),
         accessRole: normalizeAccessRole(member.role),
+        canEditCampaignKpis: member.can_edit_campaign_kpis === true,
         status: "Aktif",
         avatarUrl: profile?.avatar_url || null,
       };

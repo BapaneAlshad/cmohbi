@@ -35,5 +35,6 @@ export async function authenticateLocalUser(users: User[], username: string, pin
   const stored = credentials()[normalized];
   const valid = stored ? await verifyLocalPin(pin, stored) : normalized === demoAccount.username && pin === demoAccount.pin;
   if (!valid) return null;
-  return { id: user.id || user.username, name: user.name, username: user.username, email: user.email, whatsapp: user.whatsapp, role: profileJobTitle(user.role), accessRole: userAccessRole(user), avatarUrl: user.avatarUrl };
+  const accessRole = userAccessRole(user);
+  return { id: user.id || user.username, name: user.name, username: user.username, email: user.email, whatsapp: user.whatsapp, role: profileJobTitle(user.role), accessRole, canEditCampaignKpis: accessRole === "member" && user.canEditCampaignKpis === true, avatarUrl: user.avatarUrl };
 }

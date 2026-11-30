@@ -7,7 +7,7 @@ import { allowedTaskStatuses, applyStatusRequest, filteredBoardTasks, isTaskMana
 import { createTaskRecord, decideTaskStatus as persistStatusDecision, deleteTaskRecord, loadTaskBoard, requestTaskStatus } from "@/lib/supabase/task-board-data";
 import { datedPhase, orderedPhases, validateTimeline } from "@/lib/campaign-timeline";
 import { TaskDialog } from "./task-dialog";
-import { applyTaskPatch, validateTaskPatch, validateKpi } from "@/lib/campaign-overview";
+import { applyTaskPatch, canEditCampaignKpis, validateTaskPatch, validateKpi } from "@/lib/campaign-overview";
 import { persistTaskPatch, persistCampaignKpi } from "@/lib/supabase/campaign-overview-data";
 import { canCreateCampaignExpense, validateCampaignExpense } from "@/lib/campaign-finance";
 import { persistCampaignExpense } from "@/lib/supabase/campaign-finance-data";
@@ -140,6 +140,7 @@ export function AppShell() {
       whatsapp: result.profile?.whatsapp || "",
       role: result.profile?.role || "member",
       accessRole: result.profile?.accessRole || "member",
+      canEditCampaignKpis: result.profile?.canEditCampaignKpis === true,
       avatarUrl: result.profile?.avatarUrl,
     });
     setData(liveData);
@@ -388,7 +389,7 @@ export function AppShell() {
     const result = await response.json() as { error?: string; message?: string };
     if (!response.ok) throw new Error(result.error || "PIN gagal direset.");
   };
-  const createUser = async (input: { name: string; username: string; email: string; whatsapp: string; role: string; pin: string; accessRole?: ManagedUserInput["accessRole"] }) => {
+  const createUser = async (input: { name: string; username: string; email: string; whatsapp: string; role: string; pin: string; accessRole?: ManagedUserInput["accessRole"]; canEditCampaignKpis?: boolean }) => {
     const generation = sessionGeneration.current;
     if (!canManageUsers(identity)) throw new Error("Hanya Super Admin dapat membuat user.");
     const profile = { ...input, username: normalizeUsername(input.username), accessRole: input.accessRole || roleForJobTitle(input.role) };
@@ -407,7 +408,21 @@ export function AppShell() {
     if (!supabase || !liveContext) throw new Error("Koneksi workspace belum tersedia.");
     const token = await getAccessToken();
     if (!token) throw new Error("Sesi login tidak ditemukan.");
-    const response = await fetch("/api/auth/create-user", { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify({ workspaceId: liveContext.workspaceId, fullName: profile.name, username: profile.username, email: profile.email, whatsapp: profile.whatsapp, jobTitle: profile.role, accessRole: profile.accessRole, pin: input.pin }) });
+    const response = await fetch("/api/auth/create-user", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        workspaceId: liveContext.workspaceId,
+        fullName: profile.name,
+        username: profile.username,
+        email: profile.email,
+        whatsapp: profile.whatsapp,
+        jobTitle: profile.role,
+        accessRole: profile.accessRole,
+        canEditCampaignKpis: profile.canEditCampaignKpis,
+        pin: input.pin,
+      }),
+    });
     const result = await response.json() as { user?: User; error?: string };
     if (!response.ok || !result.user) throw new Error(result.error || "Anggota gagal dibuat.");
     if (generation !== sessionGeneration.current) throw new Error("Sesi pengguna berubah. Coba kembali.");
@@ -685,9 +700,9 @@ export function AppShell() {
   }, [authMode, refreshTaskBoard]);
 
   const saveCampaignKpi = async (campaignId: EntityId, input: CampaignKpiInput, existingId?: string) => {
-    if (!["owner", "admin"].includes(identity.accessRole || "")) throw new Error("Hanya Super Admin dapat mengubah KPI.");
     const campaign = dataRef.current.campaigns.find((item) => String(item.id) === String(campaignId));
     if (!campaign || campaign.lifecycleStatus !== "active") throw new Error("Campaign hanya dapat dibaca.");
+    if (!canEditCampaignKpis(identity, campaign)) throw new Error("Hanya Super Admin dan Editor KPI dapat mengubah KPI.");
     const error = validateKpi(input);
     if (error) throw new Error(error);
     const generation = sessionGeneration.current;

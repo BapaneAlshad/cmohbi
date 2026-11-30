@@ -10,7 +10,7 @@ import { useJakartaToday } from "../use-jakarta-today";
 import { isTaskAssignee, isTaskManager } from "@/lib/task-workflow";
 import { CampaignOverviewTab } from "./campaign-overview-tab";
 import { CampaignInfluencerTab } from "./campaign-influencer-tab";
-import { taskDate } from "@/lib/campaign-overview";
+import { canEditCampaignKpis, taskDate } from "@/lib/campaign-overview";
 import { formatDisplayDate, formatDisplayDateTime } from "@/lib/date-format";
 import { campaignPeriodLabel, formatCampaignPeriod, validateCampaignPeriod } from "@/lib/campaign-form";
 import { canEditCampaignInfluencers, campaignInfluencerThemesForCampaign, displayInfluencerBookingStatus, displayInfluencerPaymentStatus, influencerPaymentStatusTone, nextCampaignInfluencerThemeCode } from "@/lib/campaign-influencer";
@@ -540,7 +540,7 @@ function CampaignWorkspaceContent({ saveCampaign, saveInfluencerTheme, deleteInf
   };
 
   const tabContent = {
-    overview: <CampaignOverviewTab campaign={campaign} data={data} identity={identity} canManage={canEditCampaign} liveMode={liveMode} workspaceId={workspaceId} onSaveKpi={saveCampaignKpi} />,
+    overview: <CampaignOverviewTab campaign={campaign} data={data} identity={identity} canManage={!readOnly && canEditCampaignKpis(identity, campaign)} liveMode={liveMode} workspaceId={workspaceId} onSaveKpi={saveCampaignKpi} />,
     brief: <BriefPromoTab campaign={campaign} presentation={presentation} canEdit={canEditCampaign} pinPending={instructionsPinPending} onToggleInstructionsPin={() => void toggleInstructionsPin()} referenceSync={referenceSync} onEditBrief={() => openDialog("brief")} onAddPromo={() => openDialog("promo")} onEditPromo={editPromo} onDeletePromo={deletePromo} onMovePromo={(id, direction) => void movePromo(id, direction)} onAddReference={() => openDialog("reference")} onDeleteReference={deleteReference} />,
     timeline: <TimelineTasksTab today={today} onEditPhase={editPhase} phasePending={dialogPending} campaign={campaign} tasks={campaignTasks} users={data.users} identity={identity} readOnly={readOnly || identity?.accessRole === "viewer"} presentation={presentation} selectedPhaseId={activePhaseId} taskView={taskView} canEdit={canEditCampaign} onTaskView={setTaskView} onSelectPhase={setSelectedPhase} onAssignTaskPhase={assignTaskPhase} onTogglePhaseMode={() => void togglePhaseMode()} onAddPhase={() => openDialog("phase")} onAddTask={() => openTaskEditor(undefined, campaign.id)} onToggleTask={toggleTask} onTaskStatusChange={updateTaskStatus} onTaskAssigneesChange={updateTaskAssignees} onEditTask={editTask} />,
     content: <CampaignContentCalendarTab campaign={campaign} tasks={campaignTasks} schedules={linkedInfluencers} />,

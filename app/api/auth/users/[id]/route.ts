@@ -13,9 +13,18 @@ export async function PATCH(request: NextRequest, { params }: { params: Promise<
   if (context.error) return context.error;
   const { id } = await params;
   if (!/^[a-f0-9-]{36}$/i.test(id)) return NextResponse.json({ error: "User tidak valid." }, { status: 400 });
-  const input: ManagedUserInput = { name: String(body?.name || "").trim(), username: normalizeUsername(String(body?.username || "")), email: String(body?.email || "").trim().toLowerCase(), whatsapp: String(body?.whatsapp || "").trim(), role: String(body?.role || ""), accessRole: body?.accessRole as ManagedUserInput["accessRole"] };
+  const input: ManagedUserInput = {
+    name: String(body?.name || "").trim(),
+    username: normalizeUsername(String(body?.username || "")),
+    email: String(body?.email || "").trim().toLowerCase(),
+    whatsapp: String(body?.whatsapp || "").trim(),
+    role: String(body?.role || ""),
+    accessRole: body?.accessRole as ManagedUserInput["accessRole"],
+    canEditCampaignKpis: body?.canEditCampaignKpis as ManagedUserInput["canEditCampaignKpis"],
+  };
   const error = validateManagedUser(input);
   if (error) return NextResponse.json({ error }, { status: 400 });
+  if (input.canEditCampaignKpis && !context.kpiEditorAvailable) return NextResponse.json({ error: "Migrasi akses Editor KPI perlu diterapkan di Supabase." }, { status: 503 });
   if (body && Object.hasOwn(body, "avatarUrl")) {
     if (body.avatarUrl !== null && typeof body.avatarUrl !== "string") return NextResponse.json({ error: "Foto profil tidak valid." }, { status: 400 });
     const previous = await context.admin!.from("profiles").select("avatar_url").eq("id", id).maybeSingle();

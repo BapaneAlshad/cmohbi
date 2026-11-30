@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyTaskPatch, kpiProgress, mergeCampaignActivities, myCampaignTasks, validateKpi, validateTaskPatch, visibleCampaignActivities } from "../lib/campaign-overview.ts";
+import { applyTaskPatch, canEditCampaignKpis, kpiProgress, mergeCampaignActivities, myCampaignTasks, validateKpi, validateTaskPatch, visibleCampaignActivities } from "../lib/campaign-overview.ts";
 import type { AppData, Task, UserIdentity } from "../lib/types.ts";
 
 const identity: UserIdentity = { id: "user-a", name: "Andi", username: "andi", email: "andi@example.test", whatsapp: "", role: "CMO", accessRole: "admin" };
@@ -38,6 +38,19 @@ test("KPI measures growth from baseline, retains negative and excess progress, a
   assert.deepEqual(kpiProgress({ ...kpi, current: 1300 }), { achieved: 300, percentage: 150, bar: 100 });
   assert.equal(validateKpi(kpi), null);
   for (const patch of [{ baseline: -1 }, { current: -1 }, { targetIncrease: 0 }, { current: NaN }, { targetIncrease: Infinity }, { name: " " }, { unit: "" }]) assert.ok(validateKpi({ ...kpi, ...patch }));
+});
+test("only Super Admin and a member with KPI permission can write KPI for an active campaign", () => {
+  const active = { lifecycleStatus: "active" } as const;
+  const editor: UserIdentity = { ...identity, accessRole: "member", canEditCampaignKpis: true };
+  assert.equal(canEditCampaignKpis(identity, active), true);
+  assert.equal(canEditCampaignKpis(editor, active), true);
+  assert.equal(canEditCampaignKpis({ ...editor, canEditCampaignKpis: false }, active), false);
+  assert.equal(canEditCampaignKpis({ ...editor, accessRole: "viewer" }, active), false);
+  assert.equal(canEditCampaignKpis(undefined, active), false);
+  for (const lifecycleStatus of ["archived", "trashed"] as const) {
+    assert.equal(canEditCampaignKpis(editor, { lifecycleStatus }), false);
+    assert.equal(canEditCampaignKpis(identity, { lifecycleStatus }), false);
+  }
 });
 test("task edit clears content type, preserves identity and existing phase, and records each actual status transition once", () => {
   const data = { tasks: [task], users, campaigns: [{ id: "campaign-a", timelineConfig: { phaseMode: false, phases: [], taskPhase: { "task-a": "phase-old" } } }] } as unknown as AppData;

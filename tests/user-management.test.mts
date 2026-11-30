@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { demoAccounts } from "../lib/demo-account.ts";
-import { accessLevels, canManageUsers, cleanLocalUsers, profileJobTitle, roleForJobTitle, userAccessRole, validateManagedUser, type ManagedUserInput } from "../lib/user-management.ts";
+import { accessForUserLevel, accessLevels, canManageUsers, cleanLocalUsers, profileJobTitle, roleForJobTitle, userAccessLevel, userAccessRole, validateManagedUser, type ManagedUserInput } from "../lib/user-management.ts";
 import { isManagedAvatarUrl, MAX_USER_AVATAR_BYTES, userAvatarExtension, validateUserAvatar } from "../lib/user-avatar.ts";
 import { authenticateLocalUser, hashLocalPin, setLocalPin, verifyLocalPin } from "../lib/local-users.ts";
 import type { User } from "../lib/types.ts";
@@ -26,7 +26,18 @@ test("user management depends on actual access, independently from job title", (
   assert.equal(roleForJobTitle("Finance"), "member"); assert.equal(roleForJobTitle("CMO"), "owner");
   assert.equal(userAccessRole({role:"Finance",accessRole:"admin"}),"owner");
   assert.equal(profileJobTitle("CMO"),"Super Admin");
-  assert.deepEqual(accessLevels.map(level=>level.value),["owner","member","viewer"]);
+  assert.deepEqual(accessLevels.map(level=>level.value),["owner","kpi_editor","member","viewer"]);
+});
+
+test("Editor KPI grants only the KPI permission on a member account", () => {
+  const editor = { ...member, ...accessForUserLevel("kpi_editor") };
+  assert.equal(userAccessRole(editor), "member");
+  assert.equal(userAccessLevel(editor), "kpi_editor");
+  assert.equal(canManageUsers(editor), false);
+  assert.equal(userAccessLevel({ ...editor, ...accessForUserLevel("member") }), "member");
+  assert.equal(validateManagedUser({ ...input, ...accessForUserLevel("kpi_editor") }, true), null);
+  assert.ok(validateManagedUser({ ...input, canEditCampaignKpis: true }));
+  assert.ok(validateManagedUser({ ...input, accessRole: "member", canEditCampaignKpis: "true" as unknown as boolean }));
 });
 
 test("user inputs reject invalid roles, reserved demo usernames, PINs and incomplete profiles", () => {
@@ -73,6 +84,9 @@ test("new local users can log in after reload; resetting PIN invalidates old PIN
     assert.equal(await authenticateLocalUser(users,member.username,"135790"),null);
     assert.equal((await authenticateLocalUser(users,member.username,"246802"))?.id,member.id);
     assert.equal((await authenticateLocalUser(users,member.username,"246802"))?.avatarUrl,"data:image/png;base64,test");
+    const editor = await authenticateLocalUser([owner, { ...member, ...accessForUserLevel("kpi_editor") }],member.username,"246802");
+    assert.equal(editor?.accessRole, "member");
+    assert.equal(editor?.canEditCampaignKpis, true);
     await setLocalPin(owner.username,"246802");
     assert.equal(await authenticateLocalUser(users,owner.username,"123456"),null);
     assert.equal((await authenticateLocalUser(users,owner.username,"246802"))?.accessRole,"owner");

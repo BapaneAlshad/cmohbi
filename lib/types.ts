@@ -50,8 +50,8 @@ export interface CampaignExpense { id: EntityId; campaignId: EntityId; category:
 export type CampaignExpenseInput = Pick<CampaignExpense, "category" | "title" | "amount" | "date"> & { details?: string };
 export interface BrandMenu { id: EntityId; name: string; hpp: number; sellingPrice: number }
 export interface Brand { id: EntityId; name: string; primaryColor?: string | null; openingDate?: string | null; description: string; targetCustomer: string; vision: string; mission: string; logoUrl?: string | null; outletImageUrl?: string | null; websiteUrl?: string | null; proposalUrl?: string | null; importantDataUrl?: string | null; menus: BrandMenu[] }
-export interface User { id?: EntityId; name: string; username: string; email: string; whatsapp: string; role: string; status: string; avatarUrl?: string | null; accessRole?: WorkspaceRole }
-export interface UserIdentity { id?: EntityId; name: string; username: string; email: string; whatsapp: string; role: string; accessRole?: WorkspaceRole; avatarUrl?: string | null }
+export interface User { id?: EntityId; name: string; username: string; email: string; whatsapp: string; role: string; status: string; avatarUrl?: string | null; accessRole?: WorkspaceRole; canEditCampaignKpis?: boolean }
+export interface UserIdentity { id?: EntityId; name: string; username: string; email: string; whatsapp: string; role: string; accessRole?: WorkspaceRole; avatarUrl?: string | null; canEditCampaignKpis?: boolean }
 export type TaskPatch = Partial<Pick<Task, "title" | "due" | "dueDate" | "priority" | "isPriority" | "brand" | "brandId" | "campaign" | "status" | "assigneeIds" | "contentCalendarType">> & { phaseId?: string };
 export interface CampaignKpi { id: string; campaignId: EntityId; name: string; unit: string; baseline: number; targetIncrease: number; current: number; updatedAt?: string }
 export type CampaignKpiInput = Pick<CampaignKpi, "name" | "unit" | "baseline" | "targetIncrease" | "current">;

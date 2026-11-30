@@ -1,5 +1,5 @@
-import type { AppData, CampaignActivity, CampaignKpiInput, EntityId, InfluencerStatusHistory, Task, TaskPatch, TaskStatusHistory, UserIdentity } from "./types.ts";
-import { taskIsPriority } from "./task-workflow.ts";
+import type { AppData, Campaign, CampaignActivity, CampaignKpiInput, EntityId, InfluencerStatusHistory, Task, TaskPatch, TaskStatusHistory, UserIdentity } from "./types.ts";
+import { isTaskManager, taskIsPriority } from "./task-workflow.ts";
 
 export function myCampaignTasks(tasks: Task[], users: AppData["users"], identity?: UserIdentity) {
   if (!identity) return [];
@@ -30,6 +30,12 @@ export function mergeCampaignActivities(taskHistory: TaskStatusHistory[], influe
 
 export function visibleCampaignActivities(items: CampaignActivity[], showAll: boolean) {
   return showAll ? items : items.slice(0, 5);
+}
+
+export function canEditCampaignKpis(identity: UserIdentity | undefined, campaign: Pick<Campaign, "lifecycleStatus">): boolean {
+  return campaign.lifecycleStatus === "active" && (
+    isTaskManager(identity) || (identity?.accessRole === "member" && identity.canEditCampaignKpis === true)
+  );
 }
 
 export function kpiProgress(kpi: CampaignKpiInput) {

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import type { AppData, Campaign, CampaignActivity, CampaignKpi, CampaignKpiInput, EntityId, UserIdentity } from "@/lib/types";
 import { isTaskManager, taskIsPriority } from "@/lib/task-workflow";
 import { kpiProgress, mergeCampaignActivities, myCampaignTasks, validateKpi, visibleCampaignActivities } from "@/lib/campaign-overview";
@@ -25,11 +25,14 @@ export function CampaignOverviewTab({ campaign, data, identity, canManage, liveM
   const [morePending, setMorePending] = useState(false);
   const [hasMore, setHasMore] = useState(false);
   const [showAllHistory, setShowAllHistory] = useState(false);
+  const [showAllKpis, setShowAllKpis] = useState(false);
   const [revision, setRevision] = useState(0);
   const [editingKpi, setEditingKpi] = useState<CampaignKpi | null | undefined>();
   const tasks = data.tasks.filter((task) => String(task.campaign) === String(campaign.id));
   const myTasks = myCampaignTasks(tasks.filter((task) => isTaskManager(identity) || task.status !== "Backlog"), data.users, identity);
   const kpis = liveMode ? remoteKpis : (data.campaignKpis || []).filter((kpi) => String(kpi.campaignId) === String(campaign.id));
+  const legacyKpi = campaign.kpi === "Belum ditentukan" ? "" : campaign.kpi;
+  const canViewKpis = !loading && !kpiError && (kpis.length > 0 || Boolean(legacyKpi));
   const localHistory = mergeCampaignActivities(data.taskStatusHistory || [], data.influencerStatusHistory || [], campaign.id);
   const allHistory = liveMode ? remoteHistory : localHistory;
   const history = visibleCampaignActivities(allHistory, showAllHistory);
@@ -79,11 +82,25 @@ export function CampaignOverviewTab({ campaign, data, identity, canManage, liveM
           {task.pendingStatusRequest && <small className="task-request-label">Menunggu persetujuan · {task.pendingStatusRequest.toStatus}</small>}
         </li>)}</ul> : <EmptyCampaignState icon="check-square" title="Tidak ada tugas aktif untuk Anda di campaign ini." description="Pekerjaan akan muncul ketika Anda menjadi salah satu PIC." />}
       </section>
-      <section className="card campaign-measurable-kpis"><CampaignSectionHeader icon="target" title="Target & KPI" description="Capaian campaign yang diperbarui secara manual" action={canManage && <button className="button button-soft button-sm" onClick={() => setEditingKpi(null)} disabled={loading || Boolean(kpiError)}><Icon name="plus" size={13} />Tambah KPI</button>} />
-        {kpiError ? <div className="campaign-overview-load-error" role="alert">{kpiError}<button className="button button-soft button-sm" onClick={() => setRevision((value) => value + 1)}>Coba lagi</button></div> : loading ? <p className="campaign-muted-copy">Memuat KPI…</p> : kpis.length ? kpis.map((kpi) => {
-          const progress = kpiProgress(kpi);
-          return <article className="campaign-measurable-kpi" key={kpi.id}><header><strong>{kpi.name}</strong>{canManage && <button className="icon-button" aria-label={`Edit KPI ${kpi.name}`} onClick={() => setEditingKpi(kpi)}><Icon name="edit" size={14} /></button>}</header><div className="campaign-kpi-values"><span>{number(progress.achieved)} / {number(kpi.targetIncrease)} {kpi.unit}</span><strong>{number(progress.percentage)}%</strong></div><div className={`campaign-progress ${progress.achieved < 0 ? "declining" : ""}`} role="progressbar" aria-label={kpi.name} aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress.bar} aria-valuetext={`${number(progress.percentage)} persen; capaian ${number(progress.achieved)} dari ${number(kpi.targetIncrease)} ${kpi.unit}`}><span style={{ width: `${progress.bar}%` }} /></div><p>Awal {number(kpi.baseline)} · Sekarang {number(kpi.current)} {kpi.unit}{progress.percentage > 100 ? " · Melebihi target" : ""}</p></article>;
-        }) : campaign.kpi && campaign.kpi !== "Belum ditentukan" ? <div className="campaign-legacy-kpi"><strong>{campaign.kpi}</strong><p>Target lama belum memiliki angka awal dan realisasi.</p>{canManage && <button className="button button-soft button-sm" onClick={() => setEditingKpi(null)}>Lengkapi angka KPI</button>}</div> : <EmptyCampaignState icon="target" title="Belum ada target KPI" description={canManage ? "Tambahkan target followers, penjualan, peserta, atau hasil lain yang ingin dicapai." : "Owner/admin dapat menambahkan target untuk campaign ini."} />}
+      <section className="card campaign-measurable-kpis">
+        <CampaignSectionHeader
+          icon="target"
+          title="Target & KPI"
+          description="Capaian campaign yang diperbarui secara manual"
+          action={(canViewKpis || canManage) && <div className="campaign-kpi-actions">
+            {canViewKpis && <button type="button" className="button button-soft button-sm" aria-haspopup="dialog" onClick={() => setShowAllKpis(true)}>
+              <Icon name="grid" size={13} />Lihat semua KPI
+            </button>}
+            {canManage && <button type="button" className="button button-soft button-sm" onClick={() => setEditingKpi(null)} disabled={loading || Boolean(kpiError)}>
+              <Icon name="plus" size={13} />Tambah KPI
+            </button>}
+          </div>}
+        />
+        {kpiError ? <div className="campaign-overview-load-error" role="alert">{kpiError}<button className="button button-soft button-sm" onClick={() => setRevision((value) => value + 1)}>Coba lagi</button></div>
+          : loading ? <p className="campaign-muted-copy">Memuat KPI…</p>
+          : kpis.length > 0 ? kpis.map((kpi) => <CampaignKpiCard key={kpi.id} kpi={kpi} onEdit={canManage ? () => setEditingKpi(kpi) : undefined} />)
+          : legacyKpi ? <LegacyCampaignKpi target={legacyKpi} onComplete={canManage ? () => setEditingKpi(null) : undefined} />
+          : <EmptyCampaignState icon="target" title="Belum ada target KPI" description={canManage ? "Tambahkan target followers, penjualan, peserta, atau hasil lain yang ingin dicapai." : undefined} />}
       </section>
     </div>
     <section className="card campaign-status-activity"><CampaignSectionHeader icon="clock" title="Aktivitas terbaru" description="Perubahan status tugas dan jadwal influencer pada campaign ini" />
@@ -91,8 +108,75 @@ export function CampaignOverviewTab({ campaign, data, identity, canManage, liveM
       {loading ? <p className="campaign-muted-copy">Memuat aktivitas…</p> : history.length ? <div className="campaign-status-activity-list">{history.map((item) => <article key={`${item.kind}-${item.id}`}><span className="campaign-activity-marker"><Icon name={item.kind === "task_status" ? "check-square" : "users"} size={14} /></span><div><p><strong>{item.label}</strong></p><div className="campaign-activity-transition"><StatusPill status={item.fromStatus} /><Icon name="arrow-right" size={12} /><StatusPill status={item.toStatus} /></div><time dateTime={item.createdAt}>{formatDisplayDateTime(item.createdAt)}</time></div></article>)}</div> : !historyError && <EmptyCampaignState icon="clock" title="Belum ada perubahan status" description="Perubahan status tugas atau kerja sama influencer akan tercatat di sini." />}
       {(liveMode ? hasMore : localHistory.length > 5) && !showAllHistory && <button className="button button-soft button-sm campaign-activity-more" disabled={morePending} onClick={() => void loadMore()}>{morePending ? "Memuat aktivitas…" : "Lihat lainnya"}</button>}
     </section>
+    {showAllKpis && <CampaignKpiListDialog campaignName={campaign.name} kpis={kpis} legacyKpi={legacyKpi} onClose={() => setShowAllKpis(false)} />}
     {editingKpi !== undefined && canManage && <CampaignKpiDialog kpi={editingKpi} legacyName={!kpis.length ? campaign.kpi : ""} onClose={() => setEditingKpi(undefined)} onSave={async (input) => { await onSaveKpi(campaign.id, input, editingKpi?.id); setRevision((value) => value + 1); setEditingKpi(undefined); }} />}
   </div>;
+}
+
+function CampaignKpiCard({ kpi, onEdit }: { kpi: CampaignKpi; onEdit?: () => void }) {
+  const progress = kpiProgress(kpi);
+  const achieved = number(progress.achieved);
+  const target = number(kpi.targetIncrease);
+  const percentage = number(progress.percentage);
+
+  return <article className="campaign-measurable-kpi">
+    <header>
+      <strong>{kpi.name}</strong>
+      {onEdit && <button type="button" className="icon-button" aria-label={`Edit KPI ${kpi.name}`} onClick={onEdit}><Icon name="edit" size={14} /></button>}
+    </header>
+    <div className="campaign-kpi-values">
+      <span>{achieved} / {target} {kpi.unit}</span>
+      <strong>{percentage}%</strong>
+    </div>
+    <div
+      className={`campaign-progress${progress.achieved < 0 ? " declining" : ""}`}
+      role="progressbar"
+      aria-label={kpi.name}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={progress.bar}
+      aria-valuetext={`${percentage} persen; capaian ${achieved} dari ${target} ${kpi.unit}`}
+    >
+      <span style={{ width: `${progress.bar}%` }} />
+    </div>
+    <p>Awal {number(kpi.baseline)} · Sekarang {number(kpi.current)} {kpi.unit}{progress.percentage > 100 ? " · Melebihi target" : ""}</p>
+  </article>;
+}
+
+function LegacyCampaignKpi({ target, onComplete }: { target: string; onComplete?: () => void }) {
+  return <div className="campaign-legacy-kpi">
+    <strong>{target}</strong>
+    <p>Target lama belum memiliki angka awal dan realisasi.</p>
+    {onComplete && <button type="button" className="button button-soft button-sm" onClick={onComplete}>Lengkapi angka KPI</button>}
+  </div>;
+}
+
+function CampaignKpiListDialog({ campaignName, kpis, legacyKpi, onClose }: { campaignName: string; kpis: CampaignKpi[]; legacyKpi: string; onClose: () => void }) {
+  const dialogRef = useRef<HTMLDialogElement>(null);
+  const titleId = useId();
+
+  useEffect(() => {
+    const dialog = dialogRef.current;
+    if (dialog && !dialog.open) dialog.showModal();
+  }, []);
+
+  return <dialog
+    ref={dialogRef}
+    className="modal campaign-kpi-list-dialog"
+    aria-labelledby={titleId}
+    onClose={onClose}
+    onClick={(event) => { if (event.target === event.currentTarget) event.currentTarget.close(); }}
+  >
+    <header className="modal-head">
+      <div><h2 id={titleId}>Semua KPI</h2><p>{campaignName}</p></div>
+      <button type="button" className="icon-button" onClick={() => dialogRef.current?.close()} aria-label="Tutup daftar KPI"><Icon name="close" /></button>
+    </header>
+    <div className="campaign-kpi-list-body" role="region" aria-label="Daftar KPI" tabIndex={0}>
+      {kpis.length > 0 ? <div className="campaign-kpi-grid">{kpis.map((kpi) => <CampaignKpiCard key={kpi.id} kpi={kpi} />)}</div>
+        : legacyKpi ? <LegacyCampaignKpi target={legacyKpi} />
+        : <EmptyCampaignState icon="target" title="Belum ada target KPI" />}
+    </div>
+  </dialog>;
 }
 
 function CampaignKpiDialog({ kpi, legacyName, onClose, onSave }: { kpi: CampaignKpi | null; legacyName?: string; onClose: () => void; onSave: (input: CampaignKpiInput) => Promise<void> }) {
