@@ -13,7 +13,7 @@ function calendarDate(year: number, month: number, day: number) {
   return date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day ? date : null;
 }
 
-function timestamp(value: string) {
+export function parseDateTime(value: string) {
   const match = value.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?)(Z|[+-]\d{2}:\d{2})?$/i);
   if (!match || !calendarDate(Number(match[1]), Number(match[2]), Number(match[3]))) return null;
   const date = new Date(`${match[1]}-${match[2]}-${match[3]}T${match[4]}${match[5] || "+07:00"}`);
@@ -31,7 +31,7 @@ export function formatDisplayDate(value?: string | Date | null, options: FormatO
   if (value == null || value === "") return options.empty ?? "—";
   if (value instanceof Date) return Number.isFinite(value.getTime()) ? new Intl.DateTimeFormat("id-ID", { ...dateOptions, timeZone: "Asia/Jakarta" }).format(value) : options.empty ?? "—";
   const text = value.trim();
-  const instant = timestamp(text);
+  const instant = parseDateTime(text);
   if (instant) return formatDisplayDate(instant, options);
   if (/^\d{4}-\d{2}-\d{2}[T ]\d/.test(text)) return options.empty ?? "—";
   const iso = text.match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -66,7 +66,7 @@ export function formatDisplayDate(value?: string | Date | null, options: FormatO
 
 export function formatDisplayDateTime(value?: string | Date | null, options: FormatOptions = {}): string {
   if (value == null || value === "") return options.empty ?? "—";
-  const instant = value instanceof Date ? value : timestamp(value.trim());
+  const instant = value instanceof Date ? value : parseDateTime(value.trim());
   if (instant && Number.isFinite(instant.getTime())) {
     const time = new Intl.DateTimeFormat("id-ID", { hour: "2-digit", minute: "2-digit", hourCycle: "h23", timeZone: "Asia/Jakarta" }).format(instant);
     return `${formatDisplayDate(instant)}, ${time} WIB`;

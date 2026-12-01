@@ -433,11 +433,7 @@ function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | 
           {canPrint && typeof document !== "undefined" && createPortal(
             <div className={styles.print}>
               <section>
-                <header className={styles.printHeader}>
-                  <h1>Gaji Gueh</h1>
-                  <p>Rekap gaji dan absensi · {periodLabel}</p>
-                  {recap.employee && <strong>{recap.employee.name}</strong>}
-                </header>
+                <PayrollPrintHeader periodLabel={periodLabel} employeeName={recap.employee?.name} />
                 <PayrollSummary result={result} excelActiveDays={recap.excelActiveDays} />
                 <div className={styles.formula}>
                   <h2>Rincian rumus</h2>
@@ -445,8 +441,13 @@ function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | 
                 </div>
               </section>
               <section className={styles.printDetails}>
+                <PayrollPrintHeader periodLabel={periodLabel} employeeName={recap.employee?.name} />
                 <h2>Detail absensi</h2>
                 <AttendanceDetails daily={result.daily} />
+                <footer className={styles.printSignatures}>
+                  <div>Leader Marketing</div>
+                  <div>Staff Marketing</div>
+                </footer>
               </section>
             </div>,
             document.body,
@@ -454,6 +455,16 @@ function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | 
         </>
       )}
     </div>
+  );
+}
+
+function PayrollPrintHeader({ periodLabel, employeeName }: { periodLabel: string; employeeName?: string }) {
+  return (
+    <header className={styles.printHeader}>
+      <h1>Gaji Gueh</h1>
+      <p>Rekap gaji dan absensi · {periodLabel}</p>
+      {employeeName && <strong>{employeeName}</strong>}
+    </header>
   );
 }
 

@@ -1,4 +1,6 @@
-import type { Campaign, InfluencerSchedule, Task } from "./types";
+import type { Campaign, ContentItem, InfluencerSchedule, Task } from "./types";
+import { jakartaDateKey } from "./campaign-timeline.ts";
+import { parseDateTime } from "./date-format.ts";
 
 export type CampaignCalendarEvent = {
   id: string;
@@ -61,4 +63,19 @@ export function calendarMonthCells(year: number, monthIndex: number) {
 
 export function calendarMonthTitle(year: number, monthIndex: number) {
   return new Intl.DateTimeFormat("id-ID", { month: "long", year: "numeric" }).format(new Date(year, monthIndex, 1));
+}
+
+export function workspaceContentByDate(content: ContentItem[]) {
+  const byDate = new Map<string, ContentItem[]>();
+  for (const item of content) {
+    // Entries with only a day number were originally displayed in October 2026.
+    const scheduled = item.scheduledAt?.trim() || `2026-10-${String(item.date).padStart(2, "0")}`;
+    const instant = parseDateTime(scheduled);
+    const date = instant ? jakartaDateKey(instant) : scheduled;
+    if (!isCalendarDate(date)) continue;
+    const entries = byDate.get(date);
+    if (entries) entries.push(item);
+    else byDate.set(date, [item]);
+  }
+  return byDate;
 }

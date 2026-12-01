@@ -435,6 +435,8 @@
 
   .printHeader {
     margin-bottom: 18px;
+    overflow-wrap: anywhere;
+    break-inside: avoid;
   }
 
   .printHeader h1 {
@@ -467,6 +469,10 @@
   }
 
   .printDetails {
+    /* A4 has 269 mm of printable height after the report's margins. */
+    min-height: 267mm;
+    display: flex;
+    flex-direction: column;
     break-before: page;
   }
 
@@ -490,6 +496,26 @@
 
   .printDetails th,
   .printDetails td {
-    padding: 6px 9px;
+    padding: 4px 9px;
+    line-height: 1.25;
+  }
+
+  .printSignatures {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    justify-items: center;
+    gap: 16px;
+    margin-top: auto;
+    padding-block: 14px 5mm;
+    break-inside: avoid;
+  }
+
+  .printSignatures > div {
+    width: min(100%, 52mm);
+    padding-bottom: 18mm;
+    border-bottom: 1px solid var(--muted-dark);
+    font-size: 11px;
+    font-weight: 650;
+    text-align: center;
   }
 }

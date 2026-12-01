@@ -11,6 +11,7 @@ import { useJakartaToday } from "./use-jakarta-today";
 import { calendarDay, campaignExecutionProgress, validThemeColor } from "@/lib/campaign-timeline";
 import { CampaignWorkspace } from "./campaign/campaign-workspace";
 import { campaignPeriodLabel } from "@/lib/campaign-form";
+import { calendarMonthCells, calendarMonthTitle, workspaceContentByDate } from "@/lib/campaign-content-calendar";
 import { formatDisplayDate, formatDisplayDateTime, formatTaskDeadline } from "@/lib/date-format";
 import { displayInfluencerBookingStatus, displayInfluencerPaymentStatus, influencerBookingStatusTone, influencerPaymentStatusTone } from "@/lib/campaign-influencer";
 import { canManageUsers, accessLevels, userAccessLevel } from "@/lib/user-management";
@@ -413,11 +414,74 @@ export { TodoView } from "./todo-board";
 function FilterSelect({ label, value, values, onChange }: { label?: string; value: string; values: string[]; onChange: (value: string) => void }) { return <label className="filter-chip"><Icon name="filter" size={13} /><select className="select-clean" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>{values.map((item) => <option key={item}>{item}</option>)}</select></label>; }
 
 export function CalendarView({ data, openModal }: CommonProps) {
-  const days = Array.from({ length: 35 }, (_, index) => index - 2);
-  return <><PageHeading kicker="Operasional / Kalender Konten" title="Kalender konten" description="Rencanakan konten Instagram, Facebook, dan TikTok secara terarah." action={<PrimaryAction onClick={() => openModal("content")}>Jadwalkan konten</PrimaryAction>} />
-    <div className="calendar-layout"><div className="card calendar-card"><div className="calendar-header"><div className="month-title">Oktober 2026<span>{data.content.length} konten terjadwal</span></div><div className="month-actions"><button className="icon-button"><Icon name="chevron-left" /></button><button className="icon-button"><Icon name="chevron-right" /></button></div></div><div className="calendar-week">{["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].map((day) => <span key={day}>{day}</span>)}</div><div className="calendar-grid">{days.map((day, index) => { const valid = day > 0 && day <= 31; const item = data.content.find((entry) => entry.date === day); return <div className={`calendar-cell ${!valid ? "muted" : ""} ${day === 10 ? "today" : ""}`} key={index}><span className="day-number">{valid ? day : day <= 0 ? 30 + day : day - 31}</span>{item && <span className={`calendar-event ${item.platform === "TikTok" ? "orange" : item.platform === "Facebook" ? "green" : ""}`}>{item.title}</span>}</div>; })}</div></div>
-      <div className="card"><div className="card-header"><div><h2 className="card-title">Momen relevan</h2><p className="card-subtitle">Peluang konten bulan ini</p></div></div><div className="moment-list"><Moment date="10" title="Hari Kesehatan Mental" meta="Instagram · Edukasi" /><Moment date="16" title="Hari Pangan Sedunia" meta="Facebook · Brand story" /><Moment date="28" title="Hari Sumpah Pemuda" meta="TikTok · Short video" /></div></div></div>
-  </>;
+  const today = useJakartaToday();
+  const [todayYear, todayMonth] = today.split("-").map(Number);
+  const currentMonth = todayYear * 12 + todayMonth - 1;
+  const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
+  const month = selectedMonth ?? currentMonth;
+  const year = Math.floor(month / 12);
+  const monthIndex = month - year * 12;
+  const monthTitle = calendarMonthTitle(year, monthIndex);
+  const cells = calendarMonthCells(year, monthIndex);
+  const contentByDate = useMemo(() => workspaceContentByDate(data.content), [data.content]);
+  const count = cells.reduce((sum, cell) => sum + (cell.inMonth ? (contentByDate.get(cell.dateKey)?.length ?? 0) : 0), 0);
+
+  function changeMonth(delta: number) {
+    setSelectedMonth((previous) => {
+      const next = (previous ?? currentMonth) + delta;
+      return next === currentMonth ? null : next;
+    });
+  }
+
+  return (
+    <>
+      <PageHeading kicker="Operasional / Kalender Konten" title="Kalender konten"
+        description="Rencanakan konten Instagram, Facebook, dan TikTok secara terarah."
+        action={<PrimaryAction onClick={() => openModal("content")}>Jadwalkan konten</PrimaryAction>} />
+      <div className="calendar-layout">
+        <section className="card calendar-card" aria-label={`Kalender konten ${monthTitle}`}>
+          <div className="calendar-header">
+            <div className="month-title" aria-live="polite">{monthTitle}<span>{count} konten terjadwal</span></div>
+            <div className="month-actions">
+              <button type="button" className="button button-soft button-sm" onClick={() => setSelectedMonth(null)}>Hari ini</button>
+              <button type="button" className="icon-button" onClick={() => changeMonth(-1)} aria-label="Bulan sebelumnya"><Icon name="chevron-left" /></button>
+              <button type="button" className="icon-button" onClick={() => changeMonth(1)} aria-label="Bulan berikutnya"><Icon name="chevron-right" /></button>
+            </div>
+          </div>
+          <div className="calendar-week">{["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].map((day) => <span key={day}>{day}</span>)}</div>
+          <div className="calendar-grid">
+            {cells.map(({ dateKey, day, inMonth }) => {
+              const isToday = inMonth && dateKey === today;
+              const items = inMonth ? contentByDate.get(dateKey) : undefined;
+              return (
+                <div className={`calendar-cell ${inMonth ? "" : "muted"} ${isToday ? "today" : ""}`} key={dateKey}>
+                  <time dateTime={dateKey} className="day-number" aria-current={isToday ? "date" : undefined}>{day}</time>
+                  {items?.map((item) => (
+                    <span key={item.id} title={item.title}
+                      className={`calendar-event ${item.platform === "TikTok" ? "orange" : item.platform === "Facebook" ? "green" : ""}`}>
+                      {item.title}
+                    </span>
+                  ))}
+                </div>
+              );
+            })}
+          </div>
+        </section>
+        <section className="card" aria-labelledby="workspace-calendar-moments">
+          <div className="card-header">
+            <div><h2 className="card-title" id="workspace-calendar-moments">Momen relevan</h2><p className="card-subtitle">{monthTitle}</p></div>
+          </div>
+          {monthIndex === 9 ? (
+            <div className="moment-list">
+              <Moment date="10" title="Hari Kesehatan Mental" meta="Instagram · Edukasi" />
+              <Moment date="16" title="Hari Pangan Sedunia" meta="Facebook · Brand story" />
+              <Moment date="28" title="Hari Sumpah Pemuda" meta="TikTok · Short video" />
+            </div>
+          ) : <p className="card-subtitle">Belum ada momen untuk bulan ini.</p>}
+        </section>
+      </div>
+    </>
+  );
 }
 function Moment({ date, title, meta }: { date: string; title: string; meta: string }) { return <div className="moment-item"><div className="moment-date">{date}</div><div className="moment-copy"><strong>{title}</strong><span>{meta}</span></div><Icon name="chevron-right" size={14} /></div>; }
 

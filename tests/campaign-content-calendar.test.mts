@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import type { Campaign, InfluencerSchedule, Task } from "../lib/types.ts";
-import { campaignCalendarEvents, calendarMonthCells, calendarMonthTitle } from "../lib/campaign-content-calendar.ts";
+import type { Campaign, ContentItem, InfluencerSchedule, Task } from "../lib/types.ts";
+import { campaignCalendarEvents, calendarMonthCells, calendarMonthTitle, workspaceContentByDate } from "../lib/campaign-content-calendar.ts";
 
 const campaign: Campaign = {
   id: "campaign-a", name: "Campaign A", brand: "HBI", objective: "", period: "", status: "Berjalan", progress: 0,
@@ -59,4 +59,20 @@ test("month grid dimulai Senin, mencakup 42 hari, dan menangani pergantian tahun
   assert.equal(cells[0].inMonth, false);
   assert.equal(cells.find((cell) => cell.dateKey === "2027-01-01")?.inMonth, true);
   assert.match(calendarMonthTitle(2027, 0), /Januari 2027/i);
+});
+
+test("konten workspace dikelompokkan menurut tanggal WIB, termasuk jadwal pada pergantian bulan", () => {
+  const content: ContentItem = { id: 1, title: "Konten", date: 1, status: "Draf", brand: "HBI", platform: "Instagram" };
+  const grouped = workspaceContentByDate([
+    { ...content, scheduledAt: "2026-12-01" },
+    { ...content, id: 2, scheduledAt: "2026-11-30T17:00:00Z" },
+    { ...content, id: 3, scheduledAt: "2026-11-30T16:59:59Z" },
+    { ...content, id: 4, scheduledAt: "2026-12-01T23:59" },
+    { ...content, id: 5, scheduledAt: "2027-02-29" },
+    { ...content, id: 6, date: 12 },
+  ]);
+  assert.deepEqual(grouped.get("2026-12-01")?.map(({ id }) => id), [1, 2, 4]);
+  assert.deepEqual(grouped.get("2026-11-30")?.map(({ id }) => id), [3]);
+  assert.deepEqual(grouped.get("2026-10-12")?.map(({ id }) => id), [6]);
+  assert.equal(grouped.has("2027-02-29"), false);
 });
