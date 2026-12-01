@@ -1,7 +1,7 @@
 import { calendarDay } from "./campaign-timeline.ts";
 import { isAttendancePeriod, type AttendancePunches } from "./gaji-gueh.ts";
 
-type AttendanceEmployee = {
+export type AttendanceEmployee = {
   id: string;
   name: string;
   label: string;
@@ -45,8 +45,10 @@ function attendancePeriod(rows: unknown[][]) {
 }
 
 function readPunches(cell: unknown): AttendancePunches {
+  // Fingerprint reports can put consecutive punches in one cell without separators.
+  const text = cellText(cell).replace(/(\d{1,2}:\d{2}(?::\d{2})?)(?=\d{1,2}:)/g, "$1 ");
   const times: string[] = [];
-  for (const match of cellText(cell).matchAll(/\b(\d{1,2}):(\d{2})(?::\d{2})?\s*(am\b|pm\b)?(?!\d)/gi)) {
+  for (const match of text.matchAll(/\b(\d{1,2}):(\d{2})(?::\d{2})?\s*(am\b|pm\b)?(?!\d)/gi)) {
     const [, hour, minute, meridiem] = match;
     let hours = Number(hour);
     if (Number(minute) > 59 || hours > 23) continue;

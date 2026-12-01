@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { PGlite } from "@electric-sql/pglite";
 
-test("all Ngapaya migrations initialize an empty Supabase-compatible database without demo records", async () => {
+test("all Ngapaya migrations initialize an empty Supabase-compatible database without demo records", async (t) => {
   const db=new PGlite();
   try {
     await db.exec(`create role anon;create role authenticated;create role service_role bypassrls;
@@ -36,6 +36,53 @@ test("all Ngapaya migrations initialize an empty Supabase-compatible database wi
     await db.exec(`set role authenticated;select set_config('request.jwt.claim.sub','${id}',false);`);
     assert.equal((await db.query('select id from public.profiles where id=$1',[id])).rows.length,1);
     assert.equal((await db.query('select workspace_id from public.workspace_members where user_id=$1',[id])).rows.length,1);
+    await t.test("workspace members can read saved attendance and only Super Admin can import or delete it", async () => {
+      const member = "00000000-0000-4000-8000-000000000003";
+      const viewer = "00000000-0000-4000-8000-000000000004";
+      const outsider = "00000000-0000-4000-8000-000000000005";
+      const otherWorkspace = "00000000-0000-4000-8000-000000000006";
+      await db.exec("reset role");
+      for (const [user, username] of [[member, "member"], [viewer, "viewer"], [outsider, "outsider"]]) {
+        await db.query("insert into auth.users(id,email) values($1,$2)", [user, username + "@auth.ngapaya.local"]);
+        await db.query("insert into public.profiles(id,full_name,username) values($1,$2,$2)", [user, username]);
+      }
+      await db.query("insert into public.workspaces(id,name,slug,owner_id) values($1,'Other','other',$2)", [otherWorkspace, outsider]);
+      await db.query("insert into public.workspace_members(workspace_id,user_id,role) values($1,$2,'member'),($1,$3,'viewer'),($4,$5,'owner')",
+        [workspace, member, viewer, otherWorkspace, outsider]);
+
+      const login = async (user: string) => {
+        await db.exec("reset role; set role authenticated");
+        await db.query("select set_config('request.jwt.claim.sub',$1,false)", [user]);
+      };
+      const employees = [{ id: "4:1", name: "Karyawan Uji", label: "Karyawan Uji", punches: { 2: { clockIn: "08:10", clockOut: "17:01" } } }];
+      const insert = (targetWorkspace: string, period: string) => db.query(
+        "insert into public.workspace_attendance_reports(workspace_id,period,employees) values($1,$2,$3::jsonb)",
+        [targetWorkspace, period, JSON.stringify(employees)],
+      );
+      const read = () => db.query("select period,employees from public.workspace_attendance_reports");
+      const remove = () => db.query("delete from public.workspace_attendance_reports where workspace_id=$1 returning period", [workspace]);
+
+      await login(id);
+      await insert(workspace, "2026-11");
+      await assert.rejects(insert(workspace, "2026-11"), /duplicate key/);
+      await assert.rejects(insert(otherWorkspace, "2026-11"), /row-level security/);
+      for (const user of [member, viewer]) {
+        await login(user);
+        assert.deepEqual((await read()).rows, [{ period: "2026-11", employees }]);
+        await assert.rejects(insert(workspace, "2026-12"), /row-level security/);
+        assert.equal((await remove()).rows.length, 0);
+        await assert.rejects(db.query("update public.workspace_attendance_reports set period='2026-12'"), /permission denied/);
+      }
+      await login(outsider);
+      assert.equal((await read()).rows.length, 0);
+      assert.equal((await remove()).rows.length, 0);
+      await db.exec("reset role; set role anon");
+      await assert.rejects(read(), /permission denied/);
+      await login(id);
+      assert.deepEqual((await remove()).rows, [{ period: "2026-11" }]);
+      await login(viewer);
+      assert.equal((await read()).rows.length, 0);
+    });
     await db.exec('reset role;set role anon;');
     await assert.rejects(db.query('select * from public.profiles'));
   } finally {await db.close();}

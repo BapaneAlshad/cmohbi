@@ -1,12 +1,14 @@
 "use client";
 
-import { useRef, useState, type ChangeEvent, type FormEvent } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type FormEvent, type ReactNode } from "react";
+import type { SupabaseClient } from "@supabase/supabase-js";
 import { createPortal } from "react-dom";
 import { Printer } from "lucide-react";
 import { jakartaDateKey } from "@/lib/campaign-timeline";
-import { readAttendanceFile, type AttendanceWorkbook } from "@/lib/gaji-gueh-import";
+import { readAttendanceFile, type AttendanceEmployee } from "@/lib/gaji-gueh-import";
+import { deleteAttendance, listAttendancePeriods, loadAttendance, saveAttendance, type SavedAttendance } from "@/lib/supabase/gaji-attendance-data";
 import {
-  attendanceStatusLabels, calculatePayroll, createAttendanceDays, isAttendancePeriod,
+  attendanceStatusLabels, calculatePayroll, createAttendanceDays, isAttendancePeriod, isPayrollAmount,
   type AttendanceDay, type AttendanceStatus,
 } from "@/lib/gaji-gueh";
 import { Icon, PageHeading, rupiah } from "./ui";
@@ -19,11 +21,8 @@ type Recap = {
   days: AttendanceDay[];
 };
 
-type ImportState =
-  | { status: "idle" }
-  | { status: "reading"; fileName: string }
-  | { status: "error"; fileName: string; message: string }
-  | { status: "ready"; fileName: string; workbook: AttendanceWorkbook };
+type AttendanceLibrary = { periods: string[]; report: SavedAttendance | null };
+type PendingImport = { fileName: string; employees: AttendanceEmployee[]; year: string; month: string };
 
 type Payroll = ReturnType<typeof calculatePayroll>;
 
@@ -35,6 +34,12 @@ const months = Array.from({ length: 12 }, (_, index) => ({
 }));
 const number = new Intl.NumberFormat("id-ID");
 const statusOptions = Object.entries(attendanceStatusLabels);
+const emptyAmounts = { salary: "", bonus: "", kasbon: "" };
+const amountFields = [
+  { key: "salary", id: "gaji-base-salary", label: "Gaji pokok (Rp)" },
+  { key: "bonus", id: "gaji-bonus", label: "Bonus (Rp)" },
+  { key: "kasbon", id: "gaji-kasbon", label: "Kasbon (Rp)" },
+] as const;
 
 function formatPeriod(period: string) {
   if (!isAttendancePeriod(period)) return "—";
@@ -46,103 +51,214 @@ function blankRecap(period: string): Recap {
   return { period, employee: null, excelActiveDays: null, days: createAttendanceDays(period) };
 }
 
-export function GajiGuehView() {
-  const [recap, setRecap] = useState(() => blankRecap(jakartaDateKey().slice(0, 7)));
-  const [month, setMonth] = useState(() => recap.period.slice(5));
-  const [year, setYear] = useState(() => recap.period.slice(0, 4));
-  const [salary, setSalary] = useState("");
-  const [importState, setImportState] = useState<ImportState>({ status: "idle" });
-  const [selectedId, setSelectedId] = useState("");
-  const [appliedMessage, setAppliedMessage] = useState("");
-  const [periodError, setPeriodError] = useState(false);
+async function readAttendanceLibrary(client: SupabaseClient, workspaceId: string, preferredPeriod?: string): Promise<AttendanceLibrary> {
+  const periods = await listAttendancePeriods(client, workspaceId);
+  const period = preferredPeriod && periods.includes(preferredPeriod) ? preferredPeriod : periods[0];
+  const report = period ? await loadAttendance(client, workspaceId, period) : null;
+  return { periods, report };
+}
+
+export function GajiGuehView({ client, workspaceId, canManage }: {
+  client: SupabaseClient | null;
+  workspaceId?: string;
+  canManage: boolean;
+}) {
+  const [library, setLibrary] = useState<AttendanceLibrary>({ periods: [], report: null });
+  const [busy, setBusy] = useState(Boolean(client && workspaceId));
+  const [error, setError] = useState("");
+  const [status, setStatus] = useState("");
+  const [pending, setPending] = useState<PendingImport | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
-  const monthRef = useRef<HTMLSelectElement>(null);
-  const yearRef = useRef<HTMLInputElement>(null);
-  const importVersion = useRef(0);
+  const { report, periods } = library;
+  const connected = Boolean(client && workspaceId);
+  const canImport = canManage && connected;
 
-  const workbook = importState.status === "ready" ? importState.workbook : null;
-  const selected = workbook?.employees.find((employee) => employee.id === selectedId);
-  const fileName = importState.status === "idle" ? "" : importState.fileName;
-  const draftPeriod = `${year}-${month}`;
-  const periodLabel = formatPeriod(recap.period);
-  const validSalary = Number.isFinite(Number(salary)) && Number(salary) >= 0;
-  const result = calculatePayroll(recap.days, Number(salary));
-  const canPrint = recap.days.length > 0 && validSalary;
+  useEffect(() => {
+    if (!client || !workspaceId) return;
+    let mounted = true;
+    void readAttendanceLibrary(client, workspaceId)
+      .then((result) => { if (mounted) setLibrary(result); })
+      .catch((failure: Error) => { if (mounted) setError(failure.message); })
+      .finally(() => { if (mounted) setBusy(false); });
+    return () => { mounted = false; };
+  }, [client, workspaceId]);
 
-  async function chooseFile(event: ChangeEvent<HTMLInputElement>) {
-    const file = event.currentTarget.files?.[0];
-    event.currentTarget.value = "";
-    if (!file) return;
-
-    const version = ++importVersion.current;
-    setImportState({ status: "reading", fileName: file.name });
-    setSelectedId("");
-    setAppliedMessage("");
-    setPeriodError(false);
-    setSalary("");
-    setMonth("");
-    setYear("");
-    setRecap(blankRecap(""));
-
+  async function run(action: (client: SupabaseClient, workspaceId: string) => Promise<void>) {
+    if (!client || !workspaceId || busy) return;
+    setBusy(true);
+    setError("");
+    setStatus("");
     try {
-      const data = await readAttendanceFile(file);
-      if (version !== importVersion.current) return;
-      setImportState({ status: "ready", fileName: file.name, workbook: data });
-      setYear(data.period.slice(0, 4));
-      setMonth(data.period.slice(5));
-    } catch (error) {
-      if (version !== importVersion.current) return;
-      setImportState({
-        status: "error",
-        fileName: file.name,
-        message: error instanceof Error ? error.message : "File absensi tidak dapat dibaca.",
-      });
+      await action(client, workspaceId);
+    } catch (failure) {
+      setError(failure instanceof Error ? failure.message : "Gagal mengakses data absensi.");
+    } finally {
+      setBusy(false);
     }
   }
 
-  function validatePeriod(period: string) {
-    if (isAttendancePeriod(period)) return true;
-    setPeriodError(true);
-    if (month) yearRef.current?.focus();
-    else monthRef.current?.focus();
-    return false;
+  async function persistReport(db: SupabaseClient, workspace: string, period: string, employees: AttendanceEmployee[]) {
+    const saved = await saveAttendance(db, workspace, period, employees);
+    setLibrary((current) => ({ periods: [...new Set([...current.periods, period])].sort().reverse(), report: saved }));
+    setPending(null);
+    setStatus(`Absensi ${formatPeriod(period)} tersimpan.`);
   }
 
-  function applyEmployee(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    if (!workbook || !selected) return;
-    const period = workbook.period || draftPeriod;
-    if (!validatePeriod(period)) return;
+  function chooseFile(event: ChangeEvent<HTMLInputElement>) {
+    const file = event.currentTarget.files?.[0];
+    event.currentTarget.value = "";
+    if (!canImport || !file || busy) return;
+    setPending(null);
+    void run(async (db, workspace) => {
+      const { period, employees } = await readAttendanceFile(file);
+      if (period) await persistReport(db, workspace, period, employees);
+      else setPending({ fileName: file.name, employees, year: "", month: "" });
+    });
+  }
 
-    const days = createAttendanceDays(period, selected.punches);
-    const workedDays = days.filter((day) => day.status === "kerja");
-    const filledDays = days.filter((day) => day.clockIn || day.clockOut).length;
-    const emptyWorkingDays = workedDays.filter((day) => !day.clockIn && !day.clockOut).length;
-    setRecap({ period, employee: { id: selected.id, name: selected.name }, excelActiveDays: workedDays.length, days });
-    setYear(period.slice(0, 4));
-    setMonth(period.slice(5));
-    setPeriodError(false);
-    if (recap.employee?.id !== selected.id) setSalary("");
-    setAppliedMessage(`Data ${selected.name} dimasukkan. ${filledDays} tanggal berisi jam dan ${emptyWorkingDays} hari kerja tanpa catatan jam.`);
+  function savePending(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!canImport || !pending) return;
+    const period = `${pending.year}-${pending.month}`;
+    if (!isAttendancePeriod(period)) return;
+    void run((db, workspace) => persistReport(db, workspace, period, pending.employees));
+  }
+
+  function removeReport() {
+    if (!canImport || !report || busy) return;
+    if (!window.confirm(`Hapus data absensi ${formatPeriod(report.period)} dari workspace?`)) return;
+    void run(async (db, workspace) => {
+      const deleted = await deleteAttendance(db, workspace, report.id);
+      if (!deleted) {
+        setLibrary(await readAttendanceLibrary(db, workspace, report.period));
+        throw new Error("Penghapusan tidak berhasil. Daftar absensi sudah diperbarui.");
+      }
+      setLibrary((current) => ({ periods: current.periods.filter((period) => period !== report.period), report: null }));
+      setStatus(`Absensi ${formatPeriod(report.period)} dihapus.`);
+      setLibrary(await readAttendanceLibrary(db, workspace));
+    });
+  }
+
+  const panel = (
+    <section className="card" aria-labelledby="gaji-library-title" aria-busy={busy}>
+      <header className={`card-header ${styles.libraryHeader}`}>
+        <h2 id="gaji-library-title" className={`card-title ${styles.sectionTitle}`}><Icon name="calendar" /> Data absensi workspace</h2>
+        {connected && (
+          <button type="button" className="button button-soft button-sm" disabled={busy} onClick={() => void run(async (db, workspace) => {
+            setLibrary(await readAttendanceLibrary(db, workspace, report?.period));
+          })}>
+            <Icon name="restore" size={14} /> Segarkan
+          </button>
+        )}
+      </header>
+      <div className="form-field">
+        <label htmlFor="gaji-report-period">Periode absensi tersimpan</label>
+        <select id="gaji-report-period" className="modal-input" value={report?.period ?? ""} disabled={busy || !periods.length}
+          onChange={(event) => {
+            const period = event.target.value;
+            void run(async (db, workspace) => {
+              const next = await loadAttendance(db, workspace, period);
+              if (!next) {
+                setLibrary(await readAttendanceLibrary(db, workspace));
+                throw new Error("Periode absensi itu sudah tidak tersedia.");
+              }
+              setLibrary((current) => ({ ...current, report: next }));
+            });
+          }}
+        >
+          <option value="" disabled>{periods.length ? "Pilih periode" : "Belum ada absensi tersimpan"}</option>
+          {periods.map((period) => <option key={period} value={period}>{formatPeriod(period)}</option>)}
+        </select>
+      </div>
+      {canImport && (
+        <div className={`${styles.actions} ${styles.libraryActions}`}>
+          <button type="button" className="button button-primary button-sm" disabled={busy} onClick={() => inputRef.current?.click()}>
+            <Icon name="upload" size={14} /> Impor absensi
+          </button>
+          <input ref={inputRef} type="file" accept=".xls,.xlsx,.xlsm,.csv" aria-label="File absensi" hidden onChange={chooseFile} />
+          {report && <button type="button" className="button button-ghost button-sm" disabled={busy} onClick={removeReport}>
+            <Icon name="trash" size={14} /> Hapus periode
+          </button>}
+        </div>
+      )}
+      {canImport && pending && (
+        <form className={styles.pendingImport} onSubmit={savePending}>
+          <p className={styles.importNote}>Pilih periode untuk menyimpan {pending.fileName}.</p>
+          <div className={styles.importForm}>
+            <div className="form-field">
+              <label htmlFor="gaji-import-month">Bulan file</label>
+              <select id="gaji-import-month" className="modal-input" value={pending.month} disabled={busy}
+                onChange={(event) => setPending({ ...pending, month: event.target.value })}>
+                <option value="">Pilih bulan</option>
+                {months.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+              </select>
+            </div>
+            <div className="form-field">
+              <label htmlFor="gaji-import-year">Tahun file</label>
+              <input id="gaji-import-year" className="input" inputMode="numeric" maxLength={4} value={pending.year} disabled={busy}
+                onChange={(event) => setPending({ ...pending, year: event.target.value.replace(/\D/g, "") })} />
+            </div>
+          </div>
+          <div className={styles.actions}>
+            <button type="submit" className="button button-primary button-sm" disabled={busy || !isAttendancePeriod(`${pending.year}-${pending.month}`)}>Simpan absensi</button>
+            <button type="button" className="button button-ghost button-sm" disabled={busy} onClick={() => setPending(null)}>Batal</button>
+          </div>
+        </form>
+      )}
+      {busy && <p className={styles.importNote} role="status">Memproses data absensi…</p>}
+      {!connected && <p className={styles.importNote}>Data absensi workspace tersedia saat masuk dengan akun Ngapaya.</p>}
+      {status && <p className={styles.importNote} role="status">{status}</p>}
+      {error && <p className={`${styles.importNote} ${styles.error}`} role="alert">{error}</p>}
+    </section>
+  );
+
+  return <PayrollCalculator key={report?.id ?? "manual"} report={report} reportPanel={panel} />;
+}
+
+function recapFromEmployee(period: string, employee: AttendanceEmployee): Recap {
+  const days = createAttendanceDays(period, employee.punches);
+  return { period, employee: { id: employee.id, name: employee.name }, excelActiveDays: days.filter((day) => day.status === "kerja").length, days };
+}
+
+function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | null; reportPanel: ReactNode }) {
+  const [recap, setRecap] = useState(() => {
+    if (!report) return blankRecap(jakartaDateKey().slice(0, 7));
+    if (report.employees.length === 1) return recapFromEmployee(report.period, report.employees[0]);
+    return { ...blankRecap(report.period), days: [] };
+  });
+  const [month, setMonth] = useState(() => recap.period.slice(5));
+  const [year, setYear] = useState(() => recap.period.slice(0, 4));
+  const [amounts, setAmounts] = useState(emptyAmounts);
+  const [periodError, setPeriodError] = useState(false);
+  const monthRef = useRef<HTMLSelectElement>(null);
+  const yearRef = useRef<HTMLInputElement>(null);
+  const employee = report?.employees.find((entry) => entry.id === recap.employee?.id);
+  const draftPeriod = `${year}-${month}`;
+  const periodLabel = formatPeriod(recap.period);
+  const validAmounts = Object.values(amounts).every((value) => isPayrollAmount(Number(value)));
+  const result = calculatePayroll(recap.days, Number(amounts.salary), {
+    bonus: Number(amounts.bonus),
+    kasbon: Number(amounts.kasbon),
+  });
+  const canPrint = recap.days.length > 0 && validAmounts;
+
+  function selectEmployee(id: string) {
+    const next = report?.employees.find((entry) => entry.id === id);
+    if (!report || !next) return;
+    setAmounts(emptyAmounts);
+    setRecap(recapFromEmployee(report.period, next));
   }
 
   function rebuildDays() {
-    if (!validatePeriod(draftPeriod)) return;
-    setRecap((current) => ({
-      ...current,
-      period: draftPeriod,
-      excelActiveDays: draftPeriod === current.period ? current.excelActiveDays : null,
-      days: createAttendanceDays(draftPeriod),
-    }));
+    if (!isAttendancePeriod(draftPeriod)) {
+      setPeriodError(true);
+      if (month) yearRef.current?.focus();
+      else monthRef.current?.focus();
+      return;
+    }
+    setRecap(blankRecap(draftPeriod));
     setPeriodError(false);
-    setAppliedMessage("");
   }
-
-  function clearDays() {
-    setRecap((current) => ({ ...current, days: createAttendanceDays(current.period) }));
-    setAppliedMessage("");
-  }
-
   function updateDay(day: number, patch: Partial<Pick<AttendanceDay, "status" | "clockIn" | "clockOut" | "nextDay">>) {
     setRecap((current) => ({
       ...current,
@@ -163,73 +279,56 @@ export function GajiGuehView() {
       />
 
       <div className={styles.setup}>
-        <section className="card" aria-labelledby="gaji-import-title">
-          <header className="card-header">
-            <h2 id="gaji-import-title" className={`card-title ${styles.sectionTitle}`}><Icon name="upload" /> Impor absensi Excel</h2>
-          </header>
-          <div className={styles.fileControl}>
-            <button type="button" className="button button-soft" onClick={() => inputRef.current?.click()}>Pilih file absensi</button>
-            <span title={fileName || undefined}>{fileName || "XLS, XLSX, XLSM, CSV"}</span>
-            <input ref={inputRef} type="file" accept=".xls,.xlsx,.xlsm,.csv" aria-label="File absensi" hidden onChange={(event) => void chooseFile(event)} />
-          </div>
-          <form className={styles.importForm} onSubmit={applyEmployee}>
-            <div className="form-field">
-              <label htmlFor="gaji-employee">Pilih nama</label>
-              <select
-                id="gaji-employee" className="modal-input" value={selectedId} disabled={!workbook}
-                onChange={(event) => { setSelectedId(event.target.value); setAppliedMessage(""); }}
-              >
-                <option value="">Pilih karyawan</option>
-                {workbook?.employees.map((employee) => <option key={employee.id} value={employee.id}>{employee.label}</option>)}
-              </select>
-            </div>
-            <button type="submit" className="button button-primary" disabled={!selected}>Masukkan Data</button>
-          </form>
-          {importState.status === "reading" && <p className={styles.importNote} role="status">Membaca file absensi…</p>}
-          {importState.status === "error" && <p className={`${styles.importNote} ${styles.error}`} role="alert">{importState.message}</p>}
-          {workbook && (
-            <p className={styles.importNote} role="status">
-              {appliedMessage || `Sheet ${workbook.sheetName} · ${number.format(workbook.employees.length)} nama${workbook.period ? ` · ${formatPeriod(workbook.period)}` : ""}`}
-              {!workbook.period && !isAttendancePeriod(draftPeriod) && <span> Periode belum terbaca. Isi bulan dan tahun di Pengaturan Gaji.</span>}
-            </p>
-          )}
-        </section>
-
+        {reportPanel}
         <section className="card" aria-labelledby="gaji-settings-title">
           <header className="card-header">
             <h2 id="gaji-settings-title" className={`card-title ${styles.sectionTitle}`}><Icon name="wallet" /> Pengaturan Gaji</h2>
           </header>
           <div className={styles.settingsFields}>
-            <div className="form-field">
-              <label htmlFor="gaji-base-salary">Gaji pokok (Rp)</label>
-              <input
-                id="gaji-base-salary" className="input" type="number" min="0" step="any" inputMode="decimal" autoComplete="off"
-                value={salary} placeholder="0" aria-invalid={!validSalary} aria-describedby={!validSalary ? "gaji-salary-error" : undefined}
-                onChange={(event) => setSalary(event.target.value)}
-              />
-            </div>
-            <div className="form-field">
-              <label htmlFor="gaji-month">Bulan</label>
-              <select
-                ref={monthRef} id="gaji-month" className="modal-input" value={month}
-                aria-invalid={periodError && !month} aria-describedby={periodError ? "gaji-period-error" : undefined}
-                onChange={(event) => { setMonth(event.target.value); setPeriodError(false); }}
-              >
-                <option value="">Pilih bulan</option>
-                {months.map((entry) => <option key={entry.value} value={entry.value}>{entry.label}</option>)}
-              </select>
-            </div>
-            <div className="form-field">
-              <label htmlFor="gaji-year">Tahun</label>
-              <input
-                ref={yearRef} id="gaji-year" className="input" type="text" inputMode="numeric" maxLength={4} value={year}
-                placeholder="YYYY" autoComplete="off" aria-invalid={periodError && !/^[1-9]\d{3}$/.test(year)}
-                aria-describedby={periodError ? "gaji-period-error" : undefined}
-                onChange={(event) => { setYear(event.target.value.replace(/\D/g, "")); setPeriodError(false); }}
-              />
-            </div>
+            {amountFields.map(({ key, id, label }) => {
+              const invalid = !isPayrollAmount(Number(amounts[key]));
+              return (
+                <div className="form-field" key={id}>
+                  <label htmlFor={id}>{label}</label>
+                  <input id={id} className="input" type="number" min="0" step="any" inputMode="decimal" autoComplete="off"
+                    value={amounts[key]} placeholder="0" aria-invalid={invalid} aria-describedby={invalid ? "gaji-amount-error" : undefined}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      setAmounts((current) => ({ ...current, [key]: value }));
+                    }} />
+                </div>
+              );
+            })}
           </div>
-          {!validSalary && <p id="gaji-salary-error" className={`${styles.importNote} ${styles.error}`} role="alert">Masukkan nominal gaji nol atau lebih.</p>}
+          {!validAmounts && <p id="gaji-amount-error" className={`${styles.importNote} ${styles.error}`} role="alert">Masukkan nominal nol atau lebih.</p>}
+          <div className={styles.payrollPeriodFields}>
+            {report ? (
+              <div className="form-field">
+                <label htmlFor="gaji-employee">Pilih nama</label>
+                <select id="gaji-employee" className="modal-input" value={recap.employee?.id ?? ""} onChange={(event) => selectEmployee(event.target.value)}>
+                  <option value="" disabled>Pilih karyawan</option>
+                  {report.employees.map(({ id, label }) => <option key={id} value={id}>{label}</option>)}
+                </select>
+              </div>
+            ) : (
+              <>
+                <div className="form-field">
+                  <label htmlFor="gaji-month">Bulan</label>
+                  <select ref={monthRef} id="gaji-month" className="modal-input" value={month}
+                    aria-invalid={periodError && !month}
+                    onChange={(event) => { setMonth(event.target.value); setPeriodError(false); }}>
+                    {months.map(({ value, label }) => <option key={value} value={value}>{label}</option>)}
+                  </select>
+                </div>
+                <div className="form-field">
+                  <label htmlFor="gaji-year">Tahun</label>
+                  <input ref={yearRef} id="gaji-year" className="input" inputMode="numeric" maxLength={4} value={year}
+                    aria-invalid={periodError && !/^[1-9]\d{3}$/.test(year)} aria-describedby={periodError ? "gaji-period-error" : undefined}
+                    onChange={(event) => { setYear(event.target.value.replace(/\D/g, "")); setPeriodError(false); }} />
+                </div>
+              </>
+            )}
+          </div>
           {periodError && <p id="gaji-period-error" className={`${styles.importNote} ${styles.error}`} role="alert">Pilih bulan dan isi tahun dengan empat angka.</p>}
           <dl className={styles.recapInfo}>
             <div><dt>Nama</dt><dd>{recap.employee?.name ?? "—"}</dd></div>
@@ -243,11 +342,17 @@ export function GajiGuehView() {
         <header className={`card-header ${styles.tableHeader}`}>
           <div>
             <h2 id="gaji-attendance-title" className={`card-title ${styles.sectionTitle}`}><Icon name="calendar" /> Rekap Absensi Harian</h2>
-            <p className="card-subtitle">Tanggal tanpa catatan jam mengikuti status yang dipilih.<span className={styles.scrollHint}> Geser tabel untuk melihat kolom lainnya.</span></p>
+            <p className="card-subtitle">{report ? "Koreksi jam dan status berlaku di kalkulator ini." : "Tanggal tanpa catatan jam mengikuti status yang dipilih."}<span className={styles.scrollHint}> Geser tabel untuk melihat kolom lainnya.</span></p>
           </div>
           <div className={styles.actions}>
-            <button type="button" className="button button-soft button-sm" onClick={rebuildDays}><Icon name="restore" size={14} /> Buat ulang tanggal</button>
-            <button type="button" className="button button-ghost button-sm" disabled={!recap.days.length} onClick={clearDays}>Kosongkan rekap</button>
+            {report && employee && (
+              <button type="button" className="button button-soft button-sm" onClick={() => setRecap(recapFromEmployee(report.period, employee))}>
+                <Icon name="restore" size={14} /> Muat ulang jam
+              </button>
+            )}
+            {!report && <button type="button" className="button button-soft button-sm" onClick={rebuildDays}>
+              <Icon name="restore" size={14} /> Buat ulang tanggal
+            </button>}
           </div>
         </header>
         {recap.days.length ? (
@@ -304,7 +409,7 @@ export function GajiGuehView() {
               </tbody>
             </table>
           </div>
-        ) : <p className={styles.empty}>Masukkan data absensi atau pilih periode dan buat ulang tanggal.</p>}
+        ) : <p className={styles.empty}>Pilih nama untuk membuka rekap harian.</p>}
       </section>
 
       {recap.days.length > 0 && (
@@ -356,6 +461,8 @@ function PayrollSummary({ result, excelActiveDays }: { result: Payroll; excelAct
   const minutes = (value: number) => `${number.format(value)} menit`;
   const metrics = [
     { label: "Gaji pokok", value: rupiah(result.salary) },
+    { label: "Bonus", value: result.bonus ? `+ ${rupiah(result.bonus)}` : rupiah(0) },
+    { label: "Kasbon", value: result.kasbon ? `− ${rupiah(result.kasbon)}` : rupiah(0) },
     { label: "Nilai 1 menit", value: rupiah(result.rate) },
     { label: "Total menit aktif", value: minutes(result.activeMinutes) },
     { label: "Hari aktif Excel", value: excelActiveDays === null ? "—" : `${number.format(excelActiveDays)} hari` },
@@ -384,7 +491,7 @@ function PayrollFormula({ result }: { result: Payroll }) {
         <li>Potongan telat = {number.format(result.lateMinutes)} menit × tarif per menit = <strong>{rupiah(result.lateDeduction)}</strong></li>
         <li>Potongan tidak masuk = {number.format(result.absentMinutes)} menit × tarif per menit = <strong>{rupiah(result.absenceDeduction)}</strong></li>
         <li>Tambahan lembur = {number.format(result.overtimeMinutes)} menit × tarif per menit = <strong>{rupiah(result.overtimePay)}</strong></li>
-        <li>Gaji akhir = {rupiah(result.salary)} − {rupiah(result.lateDeduction)} − {rupiah(result.absenceDeduction)} + {rupiah(result.overtimePay)} = <strong>{rupiah(result.finalSalary)}</strong></li>
+        <li>Gaji akhir = {rupiah(result.salary)} − {rupiah(result.lateDeduction)} − {rupiah(result.absenceDeduction)} + {rupiah(result.overtimePay)} + {rupiah(result.bonus)} − {rupiah(result.kasbon)} = <strong>{rupiah(result.finalSalary)}</strong></li>
       </ul>
       <p>Jam masuk 08.00. Jam pulang normal 16.00 Senin–Jumat dan 15.00 Sabtu. Jika jam pulang lewat lebih dari 120 menit, lembur dihitung sejak jam pulang normal.</p>
       <p>Nilai rupiah dibulatkan saat ditampilkan.</p>

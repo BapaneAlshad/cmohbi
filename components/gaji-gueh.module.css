@@ -48,23 +48,54 @@
 }
 
 .importForm,
-.settingsFields {
+.settingsFields,
+.payrollPeriodFields {
   display: grid;
   align-items: end;
   gap: 10px;
 }
 
 .importForm {
-  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.libraryHeader {
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.libraryActions,
+.pendingImport {
+  margin-top: 12px;
+}
+
+.pendingImport {
+  display: grid;
+  gap: 8px;
+}
+
+.pendingImport .importNote {
+  margin: 0;
+}
+
+.payrollPeriodFields {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  margin-top: 10px;
+}
+
+.payrollPeriodFields > :only-child {
+  grid-column: 1 / -1;
 }
 
 .settingsFields {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, .65fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 
 .importForm select,
-.settingsFields input,
-.settingsFields select {
+.importForm input,
+.payrollPeriodFields input,
+.payrollPeriodFields select,
+.settingsFields input {
   min-width: 0;
   min-height: 38px;
 }

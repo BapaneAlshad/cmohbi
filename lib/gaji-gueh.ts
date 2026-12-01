@@ -47,8 +47,19 @@ function clockMinutes(time: string) {
   return hours * 60 + minutes;
 }
 
-export function calculatePayroll(days: AttendanceDay[], baseSalary: number) {
-  const salary = Number.isFinite(baseSalary) && baseSalary >= 0 ? baseSalary : 0;
+export function isPayrollAmount(value: number) {
+  return Number.isFinite(value) && value >= 0;
+}
+
+export function calculatePayroll(
+  days: AttendanceDay[],
+  baseSalary: number,
+  adjustments: { bonus?: number; kasbon?: number } = {},
+) {
+  const salary = isPayrollAmount(baseSalary) ? baseSalary : 0;
+  const { bonus: enteredBonus = 0, kasbon: enteredKasbon = 0 } = adjustments;
+  const bonus = isPayrollAmount(enteredBonus) ? enteredBonus : 0;
+  const kasbon = isPayrollAmount(enteredKasbon) ? enteredKasbon : 0;
   let activeDays = 0;
   let activeMinutes = 0;
   let lateMinutes = 0;
@@ -81,10 +92,12 @@ export function calculatePayroll(days: AttendanceDay[], baseSalary: number) {
   const lateDeduction = lateMinutes * rate;
   const absenceDeduction = absentMinutes * rate;
   const overtimePay = overtimeMinutes * rate;
-  const finalSalary = salary - lateDeduction - absenceDeduction + overtimePay;
+  const finalSalary = salary - lateDeduction - absenceDeduction + overtimePay + bonus - kasbon;
   return {
     daily,
     salary,
+    bonus,
+    kasbon,
     activeDays,
     activeMinutes,
     lateMinutes,

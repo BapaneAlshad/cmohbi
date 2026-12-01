@@ -17,7 +17,7 @@ function attendanceRows(period = "2024-02-01 ~ 2024-02-29") {
     [],
     ["Tanggal", ...Array.from({ length: 31 }, (_, index) => index + 1)],
     [" NAMA : ", "", "Karyawan Uji"],
-    ["", "8:15\n12:30\n6:01 PM", "08:04:10", "12:00 PM", "25:00"],
+    ["", "8:15\n12:30\n6:01 PM", "08:04:10", "12:00 PM", "25:00", "08:0712:2516:10", "08:03:4617:05:09"],
     [],
     ["Nama:", "Karyawan Uji"],
     ["", "08:27", "17:05"],
@@ -47,6 +47,8 @@ for (const format of formatCases) {
       1: { clockIn: "08:15", clockOut: "18:01" },
       2: { clockIn: "08:04", clockOut: "" },
       3: { clockIn: "", clockOut: "12:00" },
+      5: { clockIn: "08:07", clockOut: "16:10" },
+      6: { clockIn: "08:03", clockOut: "17:05" },
     });
     assert.deepEqual(second.punches[1], { clockIn: "08:27", clockOut: "" });
     assert.deepEqual(second.punches[2], { clockIn: "", clockOut: "17:05" });
@@ -99,6 +101,22 @@ test("Gaji Gueh menghitung selisih shift, lembur dan potongan tanpa membulatkan 
   assert.equal(result.absentMinutes, 480);
   assert.equal(result.rate, salary / 3300);
   assert.equal(result.finalSalary, salary - 15 * result.rate - 480 * result.rate + 721 * result.rate);
+
+  const adjusted = calculatePayroll(days, salary, { bonus: 200000, kasbon: 125000 });
+  assert.equal(adjusted.finalSalary, result.finalSalary + 200000 - 125000);
+  assert.equal(adjusted.rate, result.rate);
+  assert.equal(adjusted.lateDeduction, result.lateDeduction);
+  assert.equal(adjusted.absenceDeduction, result.absenceDeduction);
+  assert.equal(adjusted.overtimePay, result.overtimePay);
+});
+
+test("Gaji Gueh menerapkan bonus dan kasbon secara terpisah serta menolak nominal tidak valid", () => {
+  const days = createAttendanceDays("2026-11");
+  const salary = 3000000;
+  assert.equal(calculatePayroll(days, salary, { bonus: 250000 }).finalSalary, 3250000);
+  assert.equal(calculatePayroll(days, salary, { kasbon: 100000 }).finalSalary, 2900000);
+  assert.equal(calculatePayroll(days, salary, { kasbon: 3100000 }).finalSalary, -100000);
+  assert.equal(calculatePayroll(days, salary, { bonus: -100, kasbon: Infinity }).finalSalary, salary);
 });
 
 test("Gaji Gueh mempertahankan gaji pokok saat menit aktif nol", () => {
