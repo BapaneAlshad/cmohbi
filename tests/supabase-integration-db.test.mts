@@ -83,6 +83,44 @@ test("all Ngapaya migrations initialize an empty Supabase-compatible database wi
       await login(viewer);
       assert.equal((await read()).rows.length, 0);
     });
+    await t.test("saved payroll is private to its author, readable by Super Admin, and isolated across workspaces", async () => {
+      const member = "00000000-0000-4000-8000-000000000003";
+      const viewer = "00000000-0000-4000-8000-000000000004";
+      const outsider = "00000000-0000-4000-8000-000000000005";
+      const otherWorkspace = "00000000-0000-4000-8000-000000000006";
+      const login = async (user: string) => {
+        await db.exec("reset role; set role authenticated");
+        await db.query("select set_config('request.jwt.claim.sub',$1,false)", [user]);
+      };
+      const snapshot = { period: "2026-11", days: [{ day: 2, weekday: 1, status: "kerja", clockIn: "08:10", clockOut: "18:24", nextDay: false, overtimeNote: "Edit video" }], amounts: { salary: "3000000", bonus: "100000", kasbon: "50000" }, formulaVersion: "2026-12-round30-late2" };
+      const insert = (owner: string, ws = workspace) => db.query<{id:string}>(
+        "insert into public.payroll_recaps(workspace_id,user_id,period,employee_key,employee_name,snapshot) values($1,$2,'2026-11','employee-1','Uji',$3) returning id",
+        [ws, owner, JSON.stringify(snapshot)]);
+      await login(member);
+      const recapId = (await insert(member)).rows[0].id;
+      assert.deepEqual((await db.query<{snapshot:unknown}>("select snapshot from public.payroll_recaps where id=$1",[recapId])).rows[0].snapshot, snapshot);
+      await assert.rejects(insert(viewer), /row-level security/);
+      await assert.rejects(insert(member, otherWorkspace), /row-level security/);
+      await assert.rejects(insert(member), /duplicate key/);
+      assert.equal((await db.query("update public.payroll_recaps set employee_name='Updated' where id=$1 returning id",[recapId])).rows.length,1);
+      await login(viewer);
+      assert.equal((await db.query("select id from public.payroll_recaps")).rows.length,0);
+      assert.equal((await db.query("update public.payroll_recaps set employee_name='Attack' where id=$1 returning id",[recapId])).rows.length,0);
+      await insert(viewer);
+      assert.equal((await db.query("select id from public.payroll_recaps")).rows.length,1);
+      await login(id);
+      assert.equal((await db.query("select id from public.payroll_recaps")).rows.length,2);
+      assert.equal((await db.query("update public.payroll_recaps set employee_name='Admin edit' where id=$1 returning id",[recapId])).rows.length,0);
+      await login(outsider);
+      assert.equal((await db.query("select id from public.payroll_recaps")).rows.length,0);
+      await db.exec("reset role");
+      await db.query("insert into public.workspace_members(workspace_id,user_id,role) values($1,$2,'member')",[otherWorkspace,member]);
+      await login(member);
+      await assert.rejects(db.query("update public.payroll_recaps set workspace_id=$1 where id=$2",[otherWorkspace,recapId]),/ownership cannot change/);
+      await assert.rejects(db.query("update public.payroll_recaps set user_id=$1 where id=$2",[viewer,recapId]),/ownership cannot change/);
+      await db.exec("reset role; set role anon");
+      await assert.rejects(db.query("select * from public.payroll_recaps"),/permission denied/);
+    });
     await db.exec('reset role;set role anon;');
     await assert.rejects(db.query('select * from public.profiles'));
   } finally {await db.close();}

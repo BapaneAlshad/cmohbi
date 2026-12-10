@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { utils, write } from "xlsx";
 import { calculatePayroll, createAttendanceDays } from "../lib/gaji-gueh.ts";
+import { isPayrollSnapshot } from "../lib/supabase/payroll-recaps.ts";
 import { readAttendanceFile } from "../lib/gaji-gueh-import.ts";
 
 const formatCases = [
@@ -80,7 +81,7 @@ test("Gaji Gueh membentuk kalender Februari kabisat dan status bawaan", () => {
   assert.deepEqual(createAttendanceDays("2024-13"), []);
 });
 
-test("Gaji Gueh menghitung selisih shift, lembur dan potongan tanpa membulatkan di tengah", () => {
+test("Gaji Gueh membulatkan lembur harian ke 30 menit terdekat tanpa membulatkan telat dan potongan", () => {
   const days = createAttendanceDays("2024-02").slice(0, 8);
   Object.assign(days[0], { clockIn: "08:15", clockOut: "15:45" });
   Object.assign(days[1], { clockOut: "18:00" });
@@ -89,18 +90,20 @@ test("Gaji Gueh menghitung selisih shift, lembur dan potongan tanpa membulatkan 
   Object.assign(days[4], { clockOut: "02:00", nextDay: true });
   Object.assign(days[5], { status: "tidak-masuk", clockIn: "09:00", clockOut: "22:00" });
   Object.assign(days[6], { status: "cuti-dibayar", clockIn: "09:00", clockOut: "22:00" });
+  Object.assign(days[7], { clockOut: "18:24" });
 
   const salary = 3_000_001;
   const result = calculatePayroll(days, salary);
   assert.equal(result.activeDays, 7);
   assert.equal(result.activeMinutes, 3300);
-  assert.deepEqual(result.daily.map((day) => day.overtime), [0, 0, 121, 0, 600, 0, 0, 0]);
+  assert.deepEqual(result.daily.map((day) => day.overtime), [0, 0, 120, 0, 600, 0, 0, 150]);
   assert.deepEqual(result.daily.map((day) => day.absent), [0, 0, 0, 0, 0, 480, 0, 0]);
   assert.equal(result.lateMinutes, 15);
-  assert.equal(result.overtimeMinutes, 721);
+  assert.equal(result.overtimeMinutes, 870);
   assert.equal(result.absentMinutes, 480);
   assert.equal(result.rate, salary / 3300);
-  assert.equal(result.finalSalary, salary - 15 * result.rate - 480 * result.rate + 721 * result.rate);
+  assert.equal(result.lateDeduction, 15 * result.rate * 2);
+  assert.equal(result.finalSalary, salary - 15 * result.rate * 2 - 480 * result.rate + 870 * result.rate);
 
   const adjusted = calculatePayroll(days, salary, { bonus: 200000, kasbon: 125000 });
   assert.equal(adjusted.finalSalary, result.finalSalary + 200000 - 125000);
@@ -125,4 +128,16 @@ test("Gaji Gueh mempertahankan gaji pokok saat menit aktif nol", () => {
   assert.equal(result.activeMinutes, 0);
   assert.equal(result.rate, 0);
   assert.equal(result.finalSalary, 3000000);
+});
+
+test("saved payroll retains overtime notes and rejects malformed snapshots before opening", () => {
+  const snapshot = { period: "2026-11", employee: null, excelActiveDays: null, days: createAttendanceDays("2026-11"),
+    amounts: { salary: "3000000", bonus: "100000", kasbon: "50000" }, formulaVersion: "2026-12-round30-late2" };
+  Object.assign(snapshot.days[1], { clockOut: "18:24", overtimeNote: "Edit video campaign" });
+  assert.equal(isPayrollSnapshot(JSON.parse(JSON.stringify(snapshot))), true);
+  assert.equal(calculatePayroll(snapshot.days, 3000000).daily[1].overtimeNote, "Edit video campaign");
+  assert.equal(isPayrollSnapshot({ ...snapshot, days: [{ ...snapshot.days[0], day: 99 }] }), false);
+  assert.equal(isPayrollSnapshot({ ...snapshot, amounts: { ...snapshot.amounts, salary: "Infinity" } }), false);
+  assert.equal(isPayrollSnapshot({ ...snapshot, formulaVersion: "unknown" }), false);
+  assert.equal(isPayrollSnapshot({ ...snapshot, days: snapshot.days.map((day) => ({ ...day, overtimeNote: {} })) }), false);
 });

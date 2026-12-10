@@ -4,6 +4,26 @@
   min-width: 0;
 }
 
+.editor {
+  display: grid;
+  gap: 16px;
+  min-width: 0;
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+
+.archiveControls {
+  display: flex;
+  align-items: end;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.archiveControls > :first-child { flex: 1; min-width: 180px; }
+.overtimeNote { min-width: 190px; resize: vertical; }
+.noteText { white-space: pre-wrap; overflow-wrap: anywhere; margin-top: 3px; }
+
 .view > :global(.page-heading) {
   margin-bottom: 8px;
 }

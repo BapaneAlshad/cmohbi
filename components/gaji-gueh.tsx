@@ -13,6 +13,7 @@ import {
 } from "@/lib/gaji-gueh";
 import { Icon, PageHeading, rupiah } from "./ui";
 import styles from "./gaji-gueh.module.css";
+import { listPayrollRecaps, loadPayrollRecap, persistPayrollRecap, type PayrollRecapEntry, type SavedPayrollRecap, type PayrollSnapshot } from "@/lib/supabase/payroll-recaps";
 
 type Recap = {
   period: string;
@@ -68,6 +69,11 @@ export function GajiGuehView({ client, workspaceId, canManage }: {
   const [error, setError] = useState("");
   const [status, setStatus] = useState("");
   const [pending, setPending] = useState<PendingImport | null>(null);
+  const [savedRecaps, setSavedRecaps] = useState<PayrollRecapEntry[]>([]);
+  const [selectedRecap, setSelectedRecap] = useState<SavedPayrollRecap | null>(null);
+  const [currentUserId, setCurrentUserId] = useState("");
+  const [archiveError, setArchiveError] = useState("");
+  const [calculatorVersion, setCalculatorVersion] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
   const { report, periods } = library;
   const connected = Boolean(client && workspaceId);
@@ -82,6 +88,27 @@ export function GajiGuehView({ client, workspaceId, canManage }: {
       .finally(() => { if (mounted) setBusy(false); });
     return () => { mounted = false; };
   }, [client, workspaceId]);
+
+  useEffect(() => {
+    if (!client || !workspaceId) return;
+    let active = true;
+    void Promise.all([client.auth.getUser(), listPayrollRecaps(client, workspaceId)])
+      .then(([auth, rows]) => {
+        if (!active) return;
+        if (auth.error || !auth.data.user) throw new Error("Masuk kembali untuk menyimpan rekap pribadi.");
+        setCurrentUserId(auth.data.user.id);
+        setSavedRecaps(rows);
+      }).catch((failure: Error) => { if (active) setArchiveError(failure.message); });
+    return () => { active = false; };
+  }, [client, workspaceId]);
+
+  async function saveRecap(snapshot: PayrollSnapshot) {
+    if (!client || !workspaceId || !currentUserId) throw new Error("Masuk kembali untuk menyimpan rekap.");
+    const saved = await persistPayrollRecap(client, workspaceId, snapshot, selectedRecap);
+    setSelectedRecap(saved);
+    setSavedRecaps((rows) => [saved, ...rows.filter((row) => row.id !== saved.id)]);
+    setArchiveError("");
+  }
 
   async function run(action: (client: SupabaseClient, workspaceId: string) => Promise<void>) {
     if (!client || !workspaceId || busy) return;
@@ -212,7 +239,42 @@ export function GajiGuehView({ client, workspaceId, canManage }: {
     </section>
   );
 
-  return <PayrollCalculator key={report?.id ?? "manual"} report={report} reportPanel={panel} />;
+  const archivePanel = connected && (
+    <section className="card" aria-labelledby="gaji-archive-title">
+      <header className={`card-header ${styles.libraryHeader}`}>
+        <h2 id="gaji-archive-title" className="card-title">{canManage ? "Rekap gaji tim" : "Rekap gaji saya"}</h2>
+        <button type="button" className="button button-soft button-sm" disabled={busy} onClick={() => void run(async (db, workspace) => {
+          setSavedRecaps(await listPayrollRecaps(db, workspace)); setArchiveError("");
+        })}>Segarkan rekap</button>
+      </header>
+      <div className={styles.archiveControls}>
+        <div className="form-field">
+          <label htmlFor="gaji-saved-recap">Buka rekap tersimpan</label>
+          <select id="gaji-saved-recap" className="modal-input" value={selectedRecap?.id ?? ""} disabled={busy}
+            onChange={(event) => {
+              const id = event.target.value;
+              if (!id || !window.confirm("Buka rekap tersimpan? Perubahan yang belum disimpan akan diganti.")) return;
+              void run(async (db, workspace) => { setSelectedRecap(await loadPayrollRecap(db, workspace, id)); setCalculatorVersion((v) => v + 1); });
+            }}>
+            <option value="">Pilih rekap</option>
+            {savedRecaps.map((entry) => <option key={entry.id} value={entry.id}>
+              {formatPeriod(entry.period)} · {entry.employee_name}{canManage ? ` · ${entry.owner?.full_name ?? "Anggota"}` : ""}
+            </option>)}
+          </select>
+        </div>
+        <button type="button" className="button button-soft" disabled={busy} onClick={() => {
+          if (!window.confirm("Mulai rekap baru? Perubahan yang belum disimpan akan diganti.")) return;
+          setSelectedRecap(null); setCalculatorVersion((v) => v + 1);
+        }}>Rekap baru</button>
+      </div>
+      {!savedRecaps.length && !archiveError && <p className={styles.importNote}>Belum ada rekap gaji tersimpan.</p>}
+      {archiveError && <p className={`${styles.importNote} ${styles.error}`} role="alert">{archiveError}</p>}
+    </section>
+  );
+  return <PayrollCalculator key={`${report?.id ?? "manual"}:${calculatorVersion}`} report={report} reportPanel={panel}
+    archivePanel={archivePanel} saved={selectedRecap} onSave={saveRecap}
+    canSave={connected && Boolean(currentUserId) && (!selectedRecap || selectedRecap.user_id === currentUserId)}
+    readOnly={Boolean(selectedRecap && selectedRecap.user_id !== currentUserId)} />;
 }
 
 function recapFromEmployee(period: string, employee: AttendanceEmployee): Recap {
@@ -220,15 +282,22 @@ function recapFromEmployee(period: string, employee: AttendanceEmployee): Recap 
   return { period, employee: { id: employee.id, name: employee.name }, excelActiveDays: days.filter((day) => day.status === "kerja").length, days };
 }
 
-function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | null; reportPanel: ReactNode }) {
-  const [recap, setRecap] = useState(() => {
+function PayrollCalculator({ report, reportPanel, archivePanel, saved, onSave, canSave, readOnly }: {
+  report: SavedAttendance | null; reportPanel: ReactNode; archivePanel: ReactNode;
+  saved: SavedPayrollRecap | null; onSave: (snapshot: PayrollSnapshot) => Promise<void>; canSave: boolean; readOnly: boolean;
+}) {
+  const [recap, setRecap] = useState<Recap>(() => {
+    if (saved) return saved.snapshot;
     if (!report) return blankRecap(jakartaDateKey().slice(0, 7));
     if (report.employees.length === 1) return recapFromEmployee(report.period, report.employees[0]);
     return { ...blankRecap(report.period), days: [] };
   });
   const [month, setMonth] = useState(() => recap.period.slice(5));
   const [year, setYear] = useState(() => recap.period.slice(0, 4));
-  const [amounts, setAmounts] = useState(emptyAmounts);
+  const [amounts, setAmounts] = useState(saved?.snapshot.amounts ?? emptyAmounts);
+  const [saving, setSaving] = useState(false);
+  const [saveMessage, setSaveMessage] = useState("");
+  const [saveError, setSaveError] = useState("");
   const [periodError, setPeriodError] = useState(false);
   const monthRef = useRef<HTMLSelectElement>(null);
   const yearRef = useRef<HTMLInputElement>(null);
@@ -259,7 +328,7 @@ function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | 
     setRecap(blankRecap(draftPeriod));
     setPeriodError(false);
   }
-  function updateDay(day: number, patch: Partial<Pick<AttendanceDay, "status" | "clockIn" | "clockOut" | "nextDay">>) {
+  function updateDay(day: number, patch: Partial<Pick<AttendanceDay, "status" | "clockIn" | "clockOut" | "nextDay" | "overtimeNote">>) {
     setRecap((current) => ({
       ...current,
       days: current.days.map((row) => row.day === day ? { ...row, ...patch } : row),
@@ -278,8 +347,12 @@ function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | 
         }
       />
 
+      {archivePanel}
+      {saved && <p className={styles.importNote}>{readOnly ? "Rekap milik anggota tim · hanya lihat" : "Rekap pribadi tersimpan"} · {formatPeriod(saved.period)}</p>}
+
+      <fieldset className={styles.editor} disabled={readOnly || saving}>
       <div className={styles.setup}>
-        {reportPanel}
+        {!saved && reportPanel}
         <section className="card" aria-labelledby="gaji-settings-title">
           <header className="card-header">
             <h2 id="gaji-settings-title" className={`card-title ${styles.sectionTitle}`}><Icon name="wallet" /> Pengaturan Gaji</h2>
@@ -302,7 +375,7 @@ function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | 
           </div>
           {!validAmounts && <p id="gaji-amount-error" className={`${styles.importNote} ${styles.error}`} role="alert">Masukkan nominal nol atau lebih.</p>}
           <div className={styles.payrollPeriodFields}>
-            {report ? (
+            {saved ? <p className={styles.importNote}>{recap.employee?.name ?? "Rekap pribadi"} · {periodLabel}</p> : report ? (
               <div className="form-field">
                 <label htmlFor="gaji-employee">Pilih nama</label>
                 <select id="gaji-employee" className="modal-input" value={recap.employee?.id ?? ""} onChange={(event) => selectEmployee(event.target.value)}>
@@ -345,12 +418,12 @@ function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | 
             <p className="card-subtitle">{report ? "Koreksi jam dan status berlaku di kalkulator ini." : "Tanggal tanpa catatan jam mengikuti status yang dipilih."}<span className={styles.scrollHint}> Geser tabel untuk melihat kolom lainnya.</span></p>
           </div>
           <div className={styles.actions}>
-            {report && employee && (
+            {!saved && report && employee && (
               <button type="button" className="button button-soft button-sm" onClick={() => setRecap(recapFromEmployee(report.period, employee))}>
                 <Icon name="restore" size={14} /> Muat ulang jam
               </button>
             )}
-            {!report && <button type="button" className="button button-soft button-sm" onClick={rebuildDays}>
+            {!saved && !report && <button type="button" className="button button-soft button-sm" onClick={rebuildDays}>
               <Icon name="restore" size={14} /> Buat ulang tanggal
             </button>}
           </div>
@@ -364,6 +437,7 @@ function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | 
                   <th scope="col" className={styles.center}>Pulang besok</th>
                   <th scope="col" className={styles.numeric}>Telat (mnt)</th>
                   <th scope="col" className={styles.numeric}>Lembur (mnt)</th>
+                  <th scope="col">Kegiatan lembur</th>
                   <th scope="col" className={styles.numeric}>Absen (mnt)</th>
                 </tr>
               </thead>
@@ -403,6 +477,11 @@ function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | 
                     </td>
                     <td className={styles.numeric}>{row.late}</td>
                     <td className={styles.numeric}>{row.overtime}</td>
+                    <td>
+                      {row.overtime > 0 ? <textarea className={`input ${styles.overtimeNote}`} rows={2} maxLength={1000}
+                        aria-label={`Kegiatan lembur tanggal ${row.day}`} placeholder="Contoh: edit video campaign"
+                        value={row.overtimeNote ?? ""} onChange={(event) => updateDay(row.day, { overtimeNote: event.target.value })} /> : "—"}
+                    </td>
                     <td className={styles.numeric}>{row.absent}</td>
                   </tr>
                 ))}
@@ -411,6 +490,18 @@ function PayrollCalculator({ report, reportPanel }: { report: SavedAttendance | 
           </div>
         ) : <p className={styles.empty}>Pilih nama untuk membuka rekap harian.</p>}
       </section>
+      </fieldset>
+      {canSave && <div className={styles.actions}>
+        <button type="button" className="button button-primary" disabled={!canPrint || saving} onClick={() => {
+          setSaving(true); setSaveMessage(""); setSaveError("");
+          const snapshot: PayrollSnapshot = { ...recap, amounts, formulaVersion: "2026-12-round30-late2",
+            days: recap.days.map((day) => ({ ...day, overtimeNote: result.daily.find((row) => row.day === day.day)?.overtime ? (day.overtimeNote ?? "").trim() : "" })) };
+          void onSave(snapshot).then(() => setSaveMessage("Rekap gaji berhasil disimpan."))
+            .catch((failure: Error) => setSaveError(failure.message)).finally(() => setSaving(false));
+        }}>{saving ? "Menyimpan…" : saved ? "Simpan perubahan rekap" : "Simpan rekap gaji"}</button>
+      </div>}
+      {saveMessage && <p className={styles.importNote} role="status">{saveMessage}</p>}
+      {saveError && <p className={`${styles.importNote} ${styles.error}`} role="alert">{saveError}</p>}
 
       {recap.days.length > 0 && (
         <>
@@ -478,7 +569,7 @@ function PayrollSummary({ result, excelActiveDays }: { result: Payroll; excelAct
     { label: "Total menit aktif", value: minutes(result.activeMinutes) },
     { label: "Hari aktif Excel", value: excelActiveDays === null ? "—" : `${number.format(excelActiveDays)} hari` },
     { label: "Hari aktif dari rekap", value: `${number.format(result.activeDays)} hari` },
-    { label: "Total telat", value: minutes(result.lateMinutes), detail: `Potongan ${rupiah(result.lateDeduction)}` },
+    { label: "Total telat", value: minutes(result.lateMinutes), detail: `Potongan ×2 ${rupiah(result.lateDeduction)}` },
     { label: "Total lembur valid", value: minutes(result.overtimeMinutes), detail: `Tambahan ${rupiah(result.overtimePay)}` },
     { label: "Tidak masuk", value: minutes(result.absentMinutes), detail: `Potongan ${rupiah(result.absenceDeduction)}` },
   ];
@@ -499,12 +590,12 @@ function PayrollFormula({ result }: { result: Payroll }) {
     <div className={styles.formulaBody}>
       <ul>
         <li>Nilai 1 menit = {result.activeMinutes ? `${rupiah(result.salary)} ÷ ${number.format(result.activeMinutes)} = ` : ""}<strong>{rupiah(result.rate)}</strong></li>
-        <li>Potongan telat = {number.format(result.lateMinutes)} menit × tarif per menit = <strong>{rupiah(result.lateDeduction)}</strong></li>
+        <li>Potongan telat = {number.format(result.lateMinutes)} menit × tarif per menit × 2 = <strong>{rupiah(result.lateDeduction)}</strong></li>
         <li>Potongan tidak masuk = {number.format(result.absentMinutes)} menit × tarif per menit = <strong>{rupiah(result.absenceDeduction)}</strong></li>
         <li>Tambahan lembur = {number.format(result.overtimeMinutes)} menit × tarif per menit = <strong>{rupiah(result.overtimePay)}</strong></li>
         <li>Gaji akhir = {rupiah(result.salary)} − {rupiah(result.lateDeduction)} − {rupiah(result.absenceDeduction)} + {rupiah(result.overtimePay)} + {rupiah(result.bonus)} − {rupiah(result.kasbon)} = <strong>{rupiah(result.finalSalary)}</strong></li>
       </ul>
-      <p>Jam masuk 08.00. Jam pulang normal 16.00 Senin–Jumat dan 15.00 Sabtu. Jika jam pulang lewat lebih dari 120 menit, lembur dihitung sejak jam pulang normal.</p>
+      <p>Jam masuk 08.00. Jam pulang normal 16.00 Senin–Jumat dan 15.00 Sabtu. Ambang lembur lebih dari 120 menit diperiksa dari jam pulang asli. Jika memenuhi, durasi lembur dibulatkan ke 30 menit terdekat.</p>
       <p>Nilai rupiah dibulatkan saat ditampilkan.</p>
     </div>
   );
@@ -529,7 +620,9 @@ function AttendanceDetails({ daily }: { daily: Payroll["daily"] }) {
           {rows.map((row) => (
             <tr key={row.day}>
               <th scope="row">{row.day} · {weekdays[row.weekday]}</th>
-              <td>{row.status === "kerja" ? `${row.clockIn || "—"} – ${row.clockOut || "—"}${row.nextDay ? " (+1 hari)" : ""}` : attendanceStatusLabels[row.status]}</td>
+              <td>{row.status === "kerja" ? `${row.clockIn || "—"} – ${row.clockOut || "—"}${row.nextDay ? " (+1 hari)" : ""}` : attendanceStatusLabels[row.status]}
+                {row.overtime > 0 && row.overtimeNote && <div className={styles.noteText}>Lembur: {row.overtimeNote}</div>}
+              </td>
               <td className={styles.numeric}>{row.late}</td>
               <td className={styles.numeric}>{row.overtime}</td>
               <td className={styles.numeric}>{row.absent}</td>

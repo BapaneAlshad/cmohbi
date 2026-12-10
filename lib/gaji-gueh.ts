@@ -12,12 +12,14 @@ export type AttendanceDay = AttendancePunches & {
   weekday: number;
   status: AttendanceStatus;
   nextDay: boolean;
+  overtimeNote?: string;
 };
 
 const shiftStart = 8 * 60;
 const weekdayEnd = 16 * 60;
 const saturdayEnd = 15 * 60;
 const overtimeThreshold = 120;
+const overtimeRoundingMinutes = 30;
 
 export function isAttendancePeriod(period: string) {
   return /^[1-9]\d{3}-(0[1-9]|1[0-2])$/.test(period);
@@ -79,7 +81,9 @@ export function calculatePayroll(
     const isWorking = day.status === "kerja";
     const late = isWorking && clockIn !== null ? Math.max(0, clockIn - shiftStart) : 0;
     const afterShift = isWorking && clockOut !== null ? clockOut + (day.nextDay ? 24 * 60 : 0) - shiftEnd : 0;
-    const overtime = afterShift > overtimeThreshold ? afterShift : 0;
+    const overtime = afterShift > overtimeThreshold
+      ? Math.round(afterShift / overtimeRoundingMinutes) * overtimeRoundingMinutes
+      : 0;
     const absent = day.status === "tidak-masuk" ? scheduled : 0;
 
     lateMinutes += late;
@@ -89,7 +93,7 @@ export function calculatePayroll(
   });
 
   const rate = activeMinutes ? salary / activeMinutes : 0;
-  const lateDeduction = lateMinutes * rate;
+  const lateDeduction = lateMinutes * rate * 2;
   const absenceDeduction = absentMinutes * rate;
   const overtimePay = overtimeMinutes * rate;
   const finalSalary = salary - lateDeduction - absenceDeduction + overtimePay + bonus - kasbon;
