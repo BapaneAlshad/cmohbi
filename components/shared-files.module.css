@@ -1,6 +1,5 @@
 .workspace { display: grid; grid-template-columns: minmax(0,1fr); gap: 18px; min-width: 0; --files-accent: #218fd3; }
 .workspace > [role=tabpanel] { min-width: 0; }
-.workspace > :global(.page-heading) { margin-bottom: 0; }
 .tabs { display: flex; gap: 6px; padding: 5px; border: 1px solid var(--line); background: var(--surface); border-radius: 13px; width: fit-content; }
 .tabs button { display: flex; align-items: center; gap: 9px; padding: 11px 24px; border: 0; border-radius: 9px; background: transparent; color: var(--muted-dark); font: inherit; font-weight: 650; cursor: pointer; }
 .tabs button[aria-selected=true] { background: var(--files-accent); color: #fff; box-shadow: 0 4px 12px #218fd329; }

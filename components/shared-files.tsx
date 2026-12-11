@@ -3,7 +3,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Archive, AudioLines, Check, ChevronRight, Cloud, Download, File as FileIcon, FileText, Folder, Grid2X2, HardDrive, Image as ImageIcon, List, Plus, RefreshCw, Search, Trash2, Upload, Video, X } from "lucide-react";
 import { browseFiles, fileCategory, fileSize, previewableFile, sharedFolders, type FileCategory, type FileSource, type SharedFile } from "@/lib/shared-files";
-import { PageHeading } from "./ui";
 import styles from "./shared-files.module.css";
 
 export type UploadFile = (file: File, folder: string, progress: (percent: number) => void, signal: AbortSignal) => Promise<void>;
@@ -78,7 +77,6 @@ export function FileWorkspace({ preferenceKey, initialSource, children }: {
   const content = useMemo(() => children(source, layout, (value) => preference(source, value)), [children, source, layout, preference]);
   return <Transfers.Provider value={transferContext}>
     <div className={styles.workspace}>
-      <PageHeading title="FILE BERSAMA" description="Satu tempat untuk file tim, di kantor maupun di Google Drive." />
       <div className={styles.tabs} role="tablist" aria-label="Penyimpanan file">
         {(["lan", "drive"] as const).map((value) => <button key={value} id={`storage-tab-${value}`} type="button" role="tab" aria-selected={source === value}
           tabIndex={source === value ? 0 : -1} aria-controls={`storage-panel-${value}`} onClick={() => preference(value, layout)}
