@@ -58,8 +58,7 @@ const navigation: Array<{ group?: string; view: ViewName; label: string; icon: s
   { view: "partners", label: "Mitra & Keuangan", icon: "handshake" },
   { view: "analytics", label: "Analitik Sosmed", icon: "chart" },
   { view: "social-hub", label: "Social Hub", icon: "instagram" },
-  { group: "TOOLS", view: "tools-lan", label: "Gallery LAN", icon: "hard-drive" },
-  { view: "tools-drive", label: "Gallery GDrive", icon: "cloud" },
+  { group: "TOOLS", view: "tools-lan", label: "FILE BERSAMA", icon: "hard-drive" },
   { view: "tools-gaji-gueh", label: "Gaji Gueh", icon: "wallet" },
   { view: "ruma-sales", label: "Penjualan RUMA", icon: "chart" },
   { view: "admin-notes", label: "Catatan", icon: "pin" },
@@ -68,7 +67,7 @@ const navigation: Array<{ group?: string; view: ViewName; label: string; icon: s
   { view: "users", label: "Manajemen User", icon: "users" },
 ];
 
-const titles: Record<ViewName, string> = { dashboard: "Dashboard", campaigns: "Campaign", brands: "Brand", todo: "To-Do", calendar: "Kalender Konten", "tools-lan": "Gallery LAN", "tools-drive": "Gallery GDrive", "tools-gaji-gueh": "Gaji Gueh", "ruma-sales": "Penjualan RUMA", "tools-settings": "Setting", tools: "Gallery LAN", requests: "Request & Ide", partners: "Mitra & Keuangan", influencers: "Data Influencer", analytics: "Analitik Sosmed", "social-hub": "Social Hub", account: "Akun & Keamanan", users: "Manajemen User", "admin-notes": "Catatan" };
+const titles: Record<ViewName, string> = { dashboard: "Dashboard", campaigns: "Campaign", brands: "Brand", todo: "To-Do", calendar: "Kalender Konten", "tools-lan": "FILE BERSAMA", "tools-drive": "FILE BERSAMA", "tools-gaji-gueh": "Gaji Gueh", "ruma-sales": "Penjualan RUMA", "tools-settings": "Setting", tools: "FILE BERSAMA", requests: "Request & Ide", partners: "Mitra & Keuangan", influencers: "Data Influencer", analytics: "Analitik Sosmed", "social-hub": "Social Hub", account: "Akun & Keamanan", users: "Manajemen User", "admin-notes": "Catatan" };
 
 export function AppShell() {
   const [view, setView] = useState<ViewName>("dashboard");
@@ -372,7 +371,8 @@ export function AppShell() {
     setDevelopmentPaywallOpen(false);
   }, [view, identity.accessRole]);
   useEffect(() => {
-    if (view === "tools" || (view === "tools-settings" && !canManageUsers(identity))) setView("dashboard");
+    if (view === "tools") setView("tools-lan");
+    if (view === "tools-settings" && !canManageUsers(identity)) setView("dashboard");
   }, [view, identity.accessRole]);
   const openResetPin = (user: User) => { if (!canManageUsers(identity)) return; setResetUser(user); setModal("resetPin"); };
   const closeModal = () => { setModal(null); setResetUser(null); };

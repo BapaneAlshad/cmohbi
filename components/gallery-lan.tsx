@@ -3,11 +3,13 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { normalizeLanStorageUrl } from "@/lib/gallery-lan";
-import { Icon, PageHeading } from "./ui";
+import { Icon } from "./ui";
+import { SharedFileExplorer } from "./shared-files";
+import type { SharedFile } from "@/lib/shared-files";
 
 type LaunchPermit = { token: string; expiresAt: number };
 type Permit = LaunchPermit & { url: string };
-type FileRecord = { id: string; name: string; folder: string; size: number; mime: string };
+type FileRecord = { id: string; name: string; folder: string; size: number; mime: string; modifiedAt?: number };
 type TrashRecord = Omit<FileRecord, "mime"> & { expiresAt: number };
 
 async function result<T>(response: Response): Promise<T> {
@@ -40,7 +42,8 @@ function canPreview(mime: string) {
     ["image/jpeg", "image/png", "image/webp", "image/gif", "image/avif", "image/bmp"].includes(mime);
 }
 
-export function GalleryLan({ liveMode, isOwner, canWrite, notify }: {
+export function GalleryLan({ liveMode, isOwner, canWrite, notify, active, layout, setLayout }: {
+  active: boolean; layout: "list" | "grid"; setLayout: (layout: "list" | "grid") => void;
   liveMode: boolean; isOwner: boolean; canWrite: boolean; notify: (message: string) => void;
 }) {
   const permit = useRef<Permit | null>(null);
@@ -49,15 +52,12 @@ export function GalleryLan({ liveMode, isOwner, canWrite, notify }: {
   const [files, setFiles] = useState<FileRecord[]>([]);
   const [trash, setTrash] = useState<TrashRecord[]>([]);
   const [showTrash, setShowTrash] = useState(false);
-  const [filter, setFilter] = useState<string | null>(null);
-  const [folder, setFolder] = useState("");
   const [status, setStatus] = useState<"checking" | "online" | "offline" | "setup">("checking");
   const [connectionError, setConnectionError] = useState("");
   const [actionError, setActionError] = useState("");
   const [busy, setBusy] = useState(false);
   const [launch, setLaunch] = useState<LaunchPermit | null>(null);
   const [preview, setPreview] = useState<{ file: FileRecord; url: string } | null>(null);
-  const fileInput = useRef<HTMLInputElement>(null);
   const dialog = useRef<HTMLDialogElement>(null);
 
   const getPermit = useCallback(async () => {
@@ -122,11 +122,12 @@ export function GalleryLan({ liveMode, isOwner, canWrite, notify }: {
   }, [getPermit, isOwner, liveMode, send, showTrash]);
 
   useEffect(() => {
+    if (!active) return;
     const controller = new AbortController();
     void refresh(controller.signal);
     const timer = window.setInterval(() => void refresh(controller.signal), 15000);
     return () => { controller.abort(); window.clearInterval(timer); };
-  }, [refresh]);
+  }, [active, refresh]);
 
   useEffect(() => {
     if (preview && dialog.current && !dialog.current.open) dialog.current.showModal();
@@ -158,21 +159,34 @@ export function GalleryLan({ liveMode, isOwner, canWrite, notify }: {
     window.location.href = launchUrl(access);
   }
 
-  async function upload(selected: File[]) {
-    let uploaded = 0;
-    try {
-      for (const file of selected) {
-        const params = new URLSearchParams({ folder: folder.trim(), name: file.name });
-        await send(`/files?${params}`, {
-          method: "POST", body: file, headers: { "Content-Type": "application/octet-stream" },
-        }, 2 * 60 * 60 * 1000);
-        uploaded++;
-      }
-    } finally {
-      if (fileInput.current) fileInput.current.value = "";
-      await refresh();
-      if (uploaded) notify(`${uploaded} file tersimpan di PC storage.`);
-    }
+  async function uploadOne(file: File, folder: string, progress: (percent: number) => void, signal: AbortSignal) {
+    const access = await getPermit();
+    if (signal.aborted) throw new DOMException("Upload dibatalkan.", "AbortError");
+    const params = new URLSearchParams({ folder, name: file.name });
+    await new Promise<void>((resolve, reject) => {
+      const xhr = new XMLHttpRequest();
+      const abort = () => xhr.abort();
+      const finish = (error?: Error) => { signal.removeEventListener("abort", abort); error ? reject(error) : resolve(); };
+      xhr.open("POST", access.url + `/files?${params}`);
+      xhr.timeout = 2 * 60 * 60 * 1000;
+      xhr.setRequestHeader("Authorization", `Bearer ${access.token}`);
+      xhr.setRequestHeader("Content-Type", "application/octet-stream");
+      xhr.upload.onprogress = (event) => { if (event.lengthComputable) progress(event.loaded / event.total * 100); };
+      xhr.onload = () => {
+        if (xhr.status >= 200 && xhr.status < 300) finish();
+        else {
+          if (xhr.status === 401) permit.current = null;
+          let detail = "Unggahan LOKAL gagal. Coba lagi setelah koneksi pulih.";
+          try { detail = JSON.parse(xhr.responseText).error || detail; } catch { /* Non-JSON failure. */ }
+          finish(new Error(detail));
+        }
+      };
+      xhr.onerror = () => finish(new Error("Koneksi PC storage terputus. File selesai sebelumnya tetap tersimpan."));
+      xhr.ontimeout = () => finish(new Error("Batas waktu unggah LOKAL terlampaui."));
+      xhr.onabort = () => finish(new DOMException("Upload dibatalkan.", "AbortError"));
+      signal.addEventListener("abort", abort, { once: true }); xhr.send(file);
+    });
+    await refresh();
   }
 
   async function openFile(file: FileRecord, download: boolean) {
@@ -192,76 +206,34 @@ export function GalleryLan({ liveMode, isOwner, canWrite, notify }: {
     return url + data.path;
   }, [send]);
 
-  const folders = [...new Set(files.map((file) => file.folder))].sort();
-  const visible = files.filter((file) => filter === null || file.folder === filter);
+  const sharedFiles: SharedFile[] = files.map((file) => ({ ...file, date: file.modifiedAt }));
+  const getThumbnail = useCallback(async (file: SharedFile) => {
+    return file.mime.startsWith("image/") && canPreview(file.mime) && file.size <= 5 * 1024 ** 2 ? imagePreviewUrl(file.id) : null;
+  }, [imagePreviewUrl]);
   return <>
-    <PageHeading title="Gallery LAN" description="File bersama di PC storage kantor." />
-    <section className="tools-media-page">
-      <div className="card tools-media-intro">
-        <div className="tools-media-intro-icon"><Icon name="hard-drive" size={20} /></div>
-        <div><strong>Storage LAN</strong><p role="status">{({ checking: "Memeriksa koneksi…", online: "Aktif", offline: "Offline", setup: "Perlu pengaturan" })[status]}</p></div>
-        <div className="lan-actions">
-          {isOwner && liveMode && status !== "online" && <button type="button" className="button button-primary" disabled={busy} onClick={() => void run(start)}>Jalankan Storage LAN</button>}
-          <button type="button" className="button button-soft" onClick={() => void refresh()}>Segarkan</button>
-          {isOwner && status === "online" && <button type="button" className="button button-soft" onClick={() => setShowTrash(!showTrash)}>{showTrash ? "Lihat galeri" : "Sampah"}</button>}
-        </div>
-      </div>
-      {launch && status !== "online" && <p className="tools-media-note">Jika launcher belum terbuka, <a href={launchUrl(launch)}>buka program Windows</a> di PC storage.</p>}
-      {!liveMode && <p className="tools-media-note">Login ke workspace Supabase untuk memakai Storage LAN.</p>}
-      {connectionError && connectionError !== actionError && <p className="tools-media-note" role="status">{connectionError}</p>}
-      {actionError && <p className="tools-media-note tools-media-error" role="alert">{actionError}</p>}
-      {status === "online" && <>
-        {!showTrash && canWrite && <div className="card tools-media-upload">
-          <div><h2>Unggah file</h2><p>Folder boleh dikosongkan untuk menyimpan di folder utama.</p></div>
-          <div className="tools-media-upload-fields">
-            <label>Folder<input value={folder} placeholder="Contoh: Campaign/Footage" onChange={(event) => setFolder(event.target.value)} /></label>
-            <div className="tools-media-dropzone" onDragOver={(event) => event.preventDefault()}
-              onDrop={(event) => {
-                event.preventDefault();
-                const selected = Array.from(event.dataTransfer.files);
-                if (!busy && selected.length) void run(() => upload(selected));
-              }}>
-              <button type="button" className="button button-primary" disabled={busy} onClick={() => fileInput.current?.click()}>{busy ? "Memproses…" : "Pilih file"}</button>
-              <input ref={fileInput} type="file" hidden multiple onChange={(event) => {
-                const selected = Array.from(event.currentTarget.files || []);
-                if (selected.length) void run(() => upload(selected));
-              }} />
-              <span>atau tarik file ke sini</span>
-            </div>
-          </div>
-        </div>}
-        <section className="card tools-media-gallery">
-          <div className="tools-media-gallery-head"><h2>{showTrash ? "Sampah · 30 hari" : "File bersama"}</h2>
-            {!showTrash && <div className="tools-media-filters"><select aria-label="Filter folder" value={filter === null ? "all" : `folder:${filter}`} onChange={(event) => setFilter(event.target.value === "all" ? null : event.target.value.slice(7))}>
-              <option value="all">Semua folder</option>
-              {folders.map((name) => <option key={name} value={`folder:${name}`}>{name || "Folder utama"}</option>)}
-            </select></div>}
-          </div>
-          {showTrash ? (trash.length ? <ul className="lan-file-list">{trash.map((file) => <li key={file.id}>
-            <div><strong>{file.name}</strong><small>{file.folder || "Folder utama"} · hingga {new Date(file.expiresAt * 1000).toLocaleDateString("id-ID")}</small></div>
-            <button type="button" className="button button-soft" disabled={busy} onClick={() => void run(async () => {
-              await send(`/trash/${file.id}/restore`, { method: "POST" });
-              await refresh();
-              notify("File dipulihkan.");
-            })}>Pulihkan</button>
-          </li>)}</ul> : <p>Sampah kosong.</p>) : (visible.length ? <div className="tools-media-cards">{visible.map((file) => <article key={file.id} className="tools-media-card">
-            <LanFileCover file={file} getUrl={imagePreviewUrl} onOpen={() => void run(() => openFile(file, !canPreview(file.mime)))} disabled={busy} />
-            <div className="tools-media-card-info">
-              <strong title={file.name}>{file.name}</strong>
-              <span>{file.folder || "Folder utama"} · {sizeLabel(file.size)}</span>
-              <div className="tools-media-card-actions">
-              {canPreview(file.mime) && <button type="button" className="button button-soft" disabled={busy} onClick={() => void run(() => openFile(file, false))}>Preview</button>}
-              <button type="button" className="button button-soft" disabled={busy} onClick={() => void run(() => openFile(file, true))}>Unduh</button>
-              {canWrite && <button type="button" className="button button-soft" disabled={busy} onClick={() => {
-                if (!window.confirm(`Pindahkan “${file.name}” ke Sampah selama 30 hari?`)) return;
-                void run(async () => { await send(`/files/${file.id}`, { method: "DELETE" }); await refresh(); notify("File dipindahkan ke Sampah."); });
-              }}>Hapus</button>}
-              </div>
-            </div>
-          </article>)}</div> : <p>Belum ada file di folder ini.</p>)}
-        </section>
+    <SharedFileExplorer source="lan" active={active} layout={layout} setLayout={setLayout} files={sharedFiles}
+      online={status === "online"} status={({ checking: "Memeriksa koneksi…", online: "Aktif", offline: "Offline", setup: "Perlu pengaturan" })[status]}
+      error={actionError || connectionError} canWrite={canWrite} busy={busy} getThumbnail={getThumbnail}
+      onRefresh={() => void refresh()} onUpload={uploadOne}
+      onOpen={(file) => void run(() => openFile(file, false))} onDownload={(file) => void run(() => openFile(file, true))}
+      onDelete={(file) => {
+        if (!window.confirm(`Pindahkan “${file.name}” ke Sampah selama 30 hari?`)) return;
+        void run(async () => { await send(`/files/${file.id}`, { method: "DELETE" }); await refresh(); notify("File dipindahkan ke Sampah."); });
+      }}
+      controls={<>
+        {isOwner && liveMode && status !== "online" && <button type="button" className="button button-soft button-sm" disabled={busy} onClick={() => void run(start)}>Jalankan storage</button>}
+        {isOwner && status === "online" && <button type="button" className="button button-soft button-sm" onClick={() => setShowTrash(!showTrash)}>{showTrash ? "Tutup sampah" : "Sampah"}</button>}
       </>}
-    </section>
+    />
+    {launch && status !== "online" && <p className="tools-media-note">Jika launcher belum terbuka, <a href={launchUrl(launch)}>buka program Windows</a> di PC storage.</p>}
+    {showTrash && isOwner && <section className="card tools-media-gallery"><h2>Sampah LOKAL · 30 hari</h2>
+      {trash.length ? <ul className="lan-file-list">{trash.map((file) => <li key={file.id}>
+        <div><strong>{file.name}</strong><small>{file.folder || "Tanpa folder"} · {sizeLabel(file.size)} · hingga {new Date(file.expiresAt * 1000).toLocaleDateString("id-ID")}</small></div>
+        <button type="button" className="button button-soft" disabled={busy} onClick={() => void run(async () => {
+          await send(`/trash/${file.id}/restore`, { method: "POST" }); await refresh(); notify("File dipulihkan.");
+        })}>Pulihkan</button>
+      </li>)}</ul> : <p>Sampah kosong.</p>}
+    </section>}
     {preview && <dialog ref={dialog} className="lan-preview" aria-label={preview.file.name} onClose={() => setPreview(null)}>
       <button type="button" className="button button-soft" onClick={() => dialog.current?.close()}>Tutup</button>
       {preview.file.mime.startsWith("video/") ? <video controls crossOrigin="anonymous" src={preview.url} />
@@ -269,31 +241,6 @@ export function GalleryLan({ liveMode, isOwner, canWrite, notify }: {
           : <img crossOrigin="anonymous" src={preview.url} alt={preview.file.name} />}
     </dialog>}
   </>;
-}
-
-function LanFileCover({ file, getUrl, onOpen, disabled }: {
-  file: FileRecord; getUrl: (id: string) => Promise<string>; onOpen: () => void; disabled: boolean;
-}) {
-  const cover = useRef<HTMLButtonElement>(null);
-  const [url, setUrl] = useState("");
-  const showImage = file.mime.startsWith("image/") && canPreview(file.mime) && file.size <= 5 * 1024 ** 2;
-  useEffect(() => {
-    const node = cover.current;
-    if (!showImage || !node) return;
-    let active = true;
-    const observer = new IntersectionObserver(([entry]) => {
-      if (!entry.isIntersecting) return;
-      observer.disconnect();
-      void getUrl(file.id).then((src) => { if (active) setUrl(src); }).catch(() => {});
-    });
-    observer.observe(node);
-    return () => { active = false; observer.disconnect(); };
-  }, [file.id, getUrl, showImage]);
-  return <button ref={cover} type="button" className="tools-media-thumb" disabled={disabled}
-    aria-label={`${canPreview(file.mime) ? "Preview" : "Unduh"} ${file.name}`} onClick={onOpen}>
-    {url ? <img src={url} crossOrigin="anonymous" alt="" onError={() => setUrl("")} /> :
-      <span className="tools-media-type"><Icon name={file.mime.startsWith("video/") ? "film" : file.mime.startsWith("image/") ? "image" : "paperclip"} size={25} /></span>}
-  </button>;
 }
 
 export function GalleryLanSettings({ workspaceId, userId, client, notify }: {

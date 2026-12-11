@@ -1,5 +1,6 @@
 import { GalleryDriveError, galleryErrorResponse, requireGalleryDriveAccess } from "@/lib/google-drive/access";
 import { driveFetch, getDriveConnection } from "@/lib/google-drive/service";
+import { previewableFile } from "@/lib/shared-files";
 
 export const runtime = "nodejs";
 export const maxDuration = 300;
@@ -27,7 +28,7 @@ async function respond(request: Request, paramsPromise: Promise<{ id: string }>,
     const headers = new Headers({
       "Cache-Control": "private, no-store, max-age=0",
       "Content-Type": upstream.headers.get("content-type") || assetResult.data.mime_type || "application/octet-stream",
-      "Content-Disposition": contentDisposition(assetResult.data.file_name, new URL(request.url).searchParams.get("download") === "1"),
+      "Content-Disposition": contentDisposition(assetResult.data.file_name, new URL(request.url).searchParams.get("download") === "1" || !previewableFile(assetResult.data.mime_type)),
       "Accept-Ranges": upstream.headers.get("accept-ranges") || "bytes",
       "X-Content-Type-Options": "nosniff",
     });

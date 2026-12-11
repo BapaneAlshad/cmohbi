@@ -3,6 +3,7 @@ import { OAuth2Client } from "google-auth-library";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { decryptRefreshToken } from "./crypto.ts";
 import { GalleryDriveError } from "./errors.ts";
+import { sharedUploadMime } from "../shared-files.ts";
 
 export const DRIVE_SCOPES = [
   "https://www.googleapis.com/auth/drive.file",
@@ -107,7 +108,7 @@ export function validateMediaUpload(name: string, mimeType: string, size: number
   const cleanName = name.trim();
   if (!cleanName || cleanName.length > 255 || /[\u0000-\u001f]/.test(cleanName)) throw new GalleryDriveError("Nama file tidak valid.");
   if (!Number.isSafeInteger(size) || size <= 0 || size > MAX_DRIVE_FILE_BYTES) throw new GalleryDriveError("Ukuran file harus lebih dari 0 dan maksimal 50 GB.");
-  if (!/^(image|video|audio)\//.test(mimeType)) throw new GalleryDriveError("Hanya file gambar, video, atau audio yang didukung.");
+  if (!sharedUploadMime(cleanName, mimeType)) throw new GalleryDriveError("Gunakan foto, video, audio, PDF, Office, TXT/CSV, atau ZIP/RAR/7Z.");
   return cleanName;
 }
 
@@ -176,7 +177,7 @@ export async function listManagedDriveFiles(connection: DriveConnection, workspa
         `https://www.googleapis.com/drive/v3/files?q=${driveQuery(q)}&spaces=drive&pageSize=1000&fields=nextPageToken,files(id,name,mimeType,size,createdTime,parents,appProperties,thumbnailLink,webViewLink)${pageToken ? `&pageToken=${encodeURIComponent(pageToken)}` : ""}`);
       for (const file of result.files || []) {
         if (file.mimeType === DRIVE_FOLDER_MIME) queue.push({ id: file.id, path: [current.path, file.name].filter(Boolean).join("/") });
-        else if (file.appProperties?.ngapayaWorkspaceId === workspaceId && /^(image|video|audio)\//.test(file.mimeType)) files.push({ ...file, folderPath: file.appProperties.ngapayaFolderPath || current.path });
+        else if (file.appProperties?.ngapayaWorkspaceId === workspaceId && sharedUploadMime(file.name, file.mimeType)) files.push({ ...file, folderPath: file.appProperties.ngapayaFolderPath || current.path });
       }
       pageToken = result.nextPageToken || "";
     } while (pageToken);

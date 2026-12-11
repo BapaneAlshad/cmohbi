@@ -1,15 +1,15 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import type { MediaAsset, MediaCompressionStatus, MediaStorageSource, UserIdentity } from "@/lib/types";
 import { GalleryLan, GalleryLanSettings } from "./gallery-lan";
+import { FileWorkspace, SharedFileExplorer } from "./shared-files";
+import { previewableFile, sharedUploadMime, type SharedFile } from "@/lib/shared-files";
 import { Icon, PageHeading } from "./ui";
 
 type GalleryMode = "lan" | "drive" | "settings";
 const ADMIN_PIN_KEY = "ngapaya-media-admin-pin";
-const MAX_FILE_BYTES = 50 * 1024 * 1024 * 1024;
-const NEW_ALBUM_VALUE = "__new_album__";
 
 type DriveConnectionState = {
   configured: boolean;
@@ -46,33 +46,38 @@ function fromRow(row: Record<string, unknown>): MediaAsset {
 function normalizeBaseUrl(value: string) { return value.trim().replace(/\/+$/, ""); }
 
 export function ToolsMediaView({ mode, ...props }: GalleryProps) {
-  if (mode === "lan") {
-    const isOwner = props.identity?.accessRole === "owner" || props.identity?.accessRole === "admin";
-    return <GalleryLan key={`${props.workspaceId}:${props.identity?.id}`} liveMode={Boolean(props.liveMode)}
-      isOwner={isOwner} canWrite={isOwner || props.identity?.accessRole === "member"} notify={props.notify} />;
-  }
-  return <DriveMediaView {...props} mode={mode} />;
+  if (mode === "settings") return <DriveMediaView {...props} mode="settings" active layout="list" setLayout={() => {}} />;
+  const isOwner = props.identity?.accessRole === "owner" || props.identity?.accessRole === "admin";
+  const preferenceKey = `ngapaya-files:${props.workspaceId ?? "demo"}:${props.identity?.id ?? props.identity?.username ?? "guest"}`;
+  return <FileWorkspace key={preferenceKey} preferenceKey={preferenceKey} initialSource={mode === "drive" ? "drive" : undefined}>
+    {(source, layout, setLayout) => <>
+      <div role="tabpanel" id="storage-panel-lan" aria-labelledby="storage-tab-lan" hidden={source !== "lan"}>
+        <GalleryLan liveMode={Boolean(props.liveMode)} isOwner={isOwner} canWrite={isOwner || props.identity?.accessRole === "member"}
+          notify={props.notify} active={source === "lan"} layout={layout} setLayout={setLayout} />
+      </div>
+      <div role="tabpanel" id="storage-panel-drive" aria-labelledby="storage-tab-drive" hidden={source !== "drive"}>
+        <DriveMediaView {...props} mode="drive" active={source === "drive"} layout={layout} setLayout={setLayout} />
+      </div>
+    </>}
+  </FileWorkspace>;
 }
 
-function DriveMediaView({ mode, workspaceId, identity, supabaseClient, liveMode, notify, getAccessToken }: Omit<GalleryProps, "mode"> & { mode: "drive" | "settings" }) {
+function DriveMediaView({ mode, workspaceId, identity, supabaseClient, liveMode, notify, getAccessToken, active, layout, setLayout }: Omit<GalleryProps, "mode"> & { mode: "drive" | "settings"; active: boolean; layout: "list" | "grid"; setLayout: (layout: "list" | "grid") => void }) {
   const [assets, setAssets] = useState<MediaAsset[]>([]);
   const [connection, setConnection] = useState<DriveConnectionState>({ configured: true, connected: false, account: null });
-  const [folder, setFolder] = useState("all");
-  const [uploadAlbum, setUploadAlbum] = useState("");
-  const [newAlbumInput, setNewAlbumInput] = useState("");
-  const [uploadModalOpen, setUploadModalOpen] = useState(false);
   const [pcUrl, setPcUrl] = useState("");
   const [pcPin, setPcPin] = useState("");
   const [adminPin, setAdminPin] = useState("");
   const [companionOnline, setCompanionOnline] = useState(false);
   const [companionDriveConnected, setCompanionDriveConnected] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [dragActive, setDragActive] = useState(false);
   const [error, setError] = useState("");
-  const [upload, setUpload] = useState<{ name: string; percent: number } | null>(null);
   const [preview, setPreview] = useState<MediaAsset | null>(null);
-  const inputRef = useRef<HTMLInputElement>(null);
-  const uploadAbortRef = useRef<AbortController | null>(null);
+  const previewDialog = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    if (preview && active) previewDialog.current?.showModal();
+    if (!active && preview) { previewDialog.current?.close(); setPreview(null); }
+  }, [active, preview]);
   const isSuperAdmin = identity?.accessRole === "owner" || identity?.accessRole === "admin";
   const canWrite = isSuperAdmin || identity?.accessRole === "member";
   const baseUrl = normalizeBaseUrl(pcUrl);
@@ -119,19 +124,19 @@ function DriveMediaView({ mode, workspaceId, identity, supabaseClient, liveMode,
   }, [liveMode, loadCatalog, loadConnection, supabaseClient, workspaceId]);
 
   useEffect(() => {
-    if (!pcPin || !baseUrl) { setCompanionOnline(false); setCompanionDriveConnected(false); return; }
-    let active = true;
+    if (!active || !pcPin || !baseUrl) { setCompanionOnline(false); setCompanionDriveConnected(false); return; }
+    let alive = true;
     const check = async () => {
       try {
         const response = await fetch(`${baseUrl}/api/drive/connection`, { headers: { "X-Oper-PIN": pcPin } });
         const value = response.ok ? await response.json() : null;
-        if (active) { setCompanionOnline(response.ok); setCompanionDriveConnected(value?.status === "connected"); }
-      } catch { if (active) { setCompanionOnline(false); setCompanionDriveConnected(false); } }
+        if (alive) { setCompanionOnline(response.ok); setCompanionDriveConnected(value?.status === "connected"); }
+      } catch { if (alive) { setCompanionOnline(false); setCompanionDriveConnected(false); } }
     };
     void check();
     const timer = window.setInterval(() => void check(), 10000);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [baseUrl, pcPin]);
+    return () => { alive = false; window.clearInterval(timer); };
+  }, [active, baseUrl, pcPin]);
 
   useEffect(() => {
     const receive = (event: MessageEvent) => {
@@ -195,7 +200,7 @@ function DriveMediaView({ mode, workspaceId, identity, supabaseClient, liveMode,
     finally { setBusy(false); }
   };
 
-  const uploadChunked = async (file: File, uploadToken: string, chunkSize: number, signal: AbortSignal) => {
+  const uploadChunked = async (file: File, uploadToken: string, chunkSize: number, signal: AbortSignal, progress: (percent: number) => void) => {
     let offset = 0, fileId = "";
     while (offset < file.size) {
       const endExclusive = Math.min(offset + chunkSize, file.size);
@@ -218,43 +223,35 @@ function DriveMediaView({ mode, workspaceId, identity, supabaseClient, liveMode,
       } else {
         throw new Error("Google Drive tidak mengembalikan status upload yang dikenali.");
       }
-      setUpload({ name: file.name, percent: Math.min(100, Math.round((offset / file.size) * 100)) });
+      progress(Math.min(100, Math.round((offset / file.size) * 100)));
     }
     if (!fileId) throw new Error("Google Drive belum mengonfirmasi file hasil upload.");
     return fileId;
   };
 
-  const uploadFiles = async (files: File[]) => {
-    if (!canWrite) { setError("Viewer hanya dapat melihat dan mengunduh media."); return; }
-    if (!connection.connected) { setError("Google Drive belum dihubungkan oleh Super Admin."); return; }
-    const selectedPath = uploadAlbum === NEW_ALBUM_VALUE ? newAlbumInput : uploadAlbum;
-    const path = selectedPath.trim().replace(/^[/\\]+|[/\\]+$/g, "");
-    if (uploadAlbum === NEW_ALBUM_VALUE && !path) { setError("Isi nama album baru atau pilih Tanpa album."); return; }
-    const controller = new AbortController(); uploadAbortRef.current = controller;
-    let completed = false;
-    setBusy(true); setError("");
-    try {
-      for (const file of files) {
-        setUpload({ name: file.name, percent: 0 });
-        const session = await api("/api/gallery/drive/upload-session", { method: "POST", body: JSON.stringify({ folderPath: path, fileName: file.name, mimeType: file.type, byteSize: file.size }) });
-        const fileId = await uploadChunked(file, String(session.uploadToken), Number(session.chunkSize || 4 * 1024 * 1024), controller.signal);
-        await api("/api/gallery/drive/uploads/complete", { method: "POST", body: JSON.stringify({ uploadToken: session.uploadToken, fileId }) });
-      }
-      await loadCatalog(); notify(`${files.length} media berhasil disimpan ke Google Drive.`); completed = true;
-    } catch (failure) { setError(controller.signal.aborted ? "Upload dibatalkan." : failure instanceof Error ? failure.message : "Upload media gagal."); }
-    finally { setBusy(false); setUpload(null); uploadAbortRef.current = null; if (inputRef.current) inputRef.current.value = ""; if (completed) setUploadModalOpen(false); }
-  };
-
-  const acceptFiles = (list: FileList | File[]) => {
-    const files = Array.from(list);
-    const valid = files.filter((file) => /^(image|video|audio)\//.test(file.type) && file.size > 0 && file.size <= MAX_FILE_BYTES);
-    if (valid.length !== files.length) { setError("Pilih gambar, video, atau audio berukuran maksimal 50 GB per file."); return; }
-    if (valid.length) void uploadFiles(valid);
+  const uploadOne = async (file: File, folderPath: string, progress: (percent: number) => void, signal: AbortSignal) => {
+    if (!canWrite || !connection.connected) throw new Error("Google Drive belum terhubung atau akun tidak diizinkan mengunggah.");
+    const mimeType = sharedUploadMime(file.name, file.type);
+    if (!mimeType || file.size <= 0) throw new Error("Gunakan foto, video, audio, PDF, Office, TXT/CSV, atau ZIP/RAR/7Z berisi data.");
+    const normalized = new File([file], file.name, { type: mimeType, lastModified: file.lastModified });
+    const session = await api("/api/gallery/drive/upload-session", { method: "POST", body: JSON.stringify({ folderPath, fileName: file.name, mimeType, byteSize: file.size }), signal });
+    const fileId = await uploadChunked(normalized, String(session.uploadToken), Number(session.chunkSize || 4 * 1024 * 1024), signal, progress);
+    // Once Drive confirms the bytes, finalize the catalog even if Cancel was just pressed.
+    await api("/api/gallery/drive/uploads/complete", { method: "POST", body: JSON.stringify({ uploadToken: session.uploadToken, fileId }) });
+    await loadCatalog();
   };
 
   const syncDrive = async () => {
     setBusy(true); setError("");
-    try { const result = await api("/api/gallery/drive/sync", { method: "POST" }); await loadCatalog(); notify(`${Number(result.synced || 0)} media terkelola disinkronkan dari Google Drive.`); }
+    try {
+      const state = await api("/api/gallery/drive/connection") as unknown as DriveConnectionState;
+      setConnection(state);
+      if (canWrite && state.connected) {
+        const result = await api("/api/gallery/drive/sync", { method: "POST" });
+        notify(`${Number(result.synced || 0)} file disinkronkan dari Google Drive.`);
+      }
+      await loadCatalog();
+    }
     catch (failure) { setError(failure instanceof Error ? failure.message : "Sinkronisasi Google Drive gagal."); }
     finally { setBusy(false); }
   };
@@ -293,27 +290,14 @@ function DriveMediaView({ mode, workspaceId, identity, supabaseClient, liveMode,
     finally { setBusy(false); }
   };
 
-  const albums = useMemo(() => [...new Set(assets.map((asset) => asset.folderPath).filter(Boolean))].sort(), [assets]);
-  const visibleAssets = assets.filter((asset) => folder === "all" || (asset.folderPath || "Tanpa album") === folder);
-
-  const openUploadModal = () => {
-    setError("");
-    setUploadAlbum(folder !== "all" && folder !== "Tanpa album" ? folder : "");
-    setNewAlbumInput("");
-    setUploadModalOpen(true);
-  };
-
+  const getThumbnail = useCallback(async (file: SharedFile) => `/api/gallery/drive/assets/${encodeURIComponent(file.id)}/thumbnail`, []);
   useEffect(() => {
-    if (!uploadModalOpen) return;
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape" && !busy) setUploadModalOpen(false);
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [busy, uploadModalOpen]);
+    if (!active || mode !== "drive") return;
+    void Promise.all([loadCatalog(), loadConnection()]).catch((failure: Error) => setError(failure.message));
+  }, [active, mode, loadCatalog, loadConnection]);
 
   if (mode === "settings") return <>
-    <PageHeading title="Setting Gallery" description="Atur Storage LAN, akun Google Drive, dan companion kompresi opsional." />
+    <PageHeading title="Setting FILE BERSAMA" description="Atur Storage LAN, akun Google Drive, dan companion kompresi opsional." />
     <section className="tools-media-page">
       {isSuperAdmin && liveMode && <GalleryLanSettings workspaceId={workspaceId} userId={identity?.id ? String(identity.id) : undefined} client={supabaseClient} notify={notify} />}
       {!isSuperAdmin ? <div className="card tools-media-empty"><div><Icon name="lock" size={20} /></div><strong>Setting hanya untuk Super Admin</strong><span>Anggota tetap dapat memakai galeri yang sudah dihubungkan.</span></div> : <>
@@ -334,36 +318,29 @@ function DriveMediaView({ mode, workspaceId, identity, supabaseClient, liveMode,
     </section>
   </>;
 
+  const sharedFiles: SharedFile[] = assets.map((asset) => ({
+    id: asset.id, name: asset.fileName, folder: asset.folderPath, size: asset.byteSize, mime: asset.mimeType,
+    date: asset.createdAt, compressed: asset.compressionStatus === "compressed" && Boolean(asset.compressedFileId),
+    canCompress: Boolean(isSuperAdmin && companionDriveConnected && /^(image|video)\//.test(asset.mimeType) && asset.compressionStatus !== "compressed" && asset.compressionStatus !== "queued"),
+  }));
+  const assetFor = (file: SharedFile) => assets.find((asset) => asset.id === file.id)!;
   return <>
-    <PageHeading title="Gallery GDrive" description="Galeri tim yang tersimpan langsung di Google Drive workspace." />
-    <section className="tools-media-page">
-      {!liveMode && <div className="tools-media-note"><Icon name="info" size={15} /> Gallery GDrive tidak tersedia pada mode demo lokal.</div>}
-      {!connection.connected && <div className="tools-media-note"><Icon name="info" size={15} /> Google Drive belum terhubung. Katalog lama tetap terlihat, tetapi file tidak dapat dibuka sampai Super Admin menghubungkan akun.</div>}
-      {!canWrite && <div className="tools-media-note"><Icon name="lock" size={15} /> Mode Viewer: Anda dapat melihat, preview, dan mengunduh media.</div>}
-      {error && <div className="tools-media-note tools-media-error" role="alert"><Icon name="alert" size={15} />{error}</div>}
-      <section id="tools-media-gallery" className="card tools-media-gallery"><div className="tools-media-gallery-head"><div><h2>Album media</h2></div><div className="tools-media-gallery-actions">{canWrite && <button className="button button-primary button-sm" disabled={busy || !connection.connected} onClick={openUploadModal}><Icon name="upload" size={13} />Tambah media</button>}<div className="tools-media-filters"><select value={folder} onChange={(event) => setFolder(event.target.value)} aria-label="Filter album"><option value="all">Semua album</option><option value="Tanpa album">Tanpa album</option>{albums.map((album) => <option key={album} value={album}>{album}</option>)}</select></div>{canWrite && <button className="button button-soft button-sm" disabled={busy || !connection.connected} onClick={() => void syncDrive()}><Icon name="restore" size={13} />Segarkan dari Drive</button>}</div></div>
-        {visibleAssets.length ? <div className="tools-media-cards">{visibleAssets.map((asset) => <MediaCard key={asset.id} asset={asset} onOpen={() => setPreview(asset)} onDelete={() => void removeAsset(asset)} onCompress={() => void compress(asset)} onDownload={(compressed) => { const anchor = document.createElement("a"); anchor.href = `/api/gallery/drive/assets/${encodeURIComponent(asset.id)}/content?download=1${compressed ? "&version=compressed" : ""}`; anchor.click(); }} isSuperAdmin={Boolean(isSuperAdmin)} canDelete={Boolean(canWrite)} canCompress={companionDriveConnected} busy={busy} />)}</div> : <div className="tools-media-empty"><div><Icon name="cloud" size={20} /></div><strong>Belum ada media</strong><span>{canWrite ? "Unggah media atau segarkan katalog dari Google Drive." : "Belum ada media untuk workspace ini."}</span></div>}
-      </section>
-    </section>
-    {uploadModalOpen && canWrite && <div className="media-modal-backdrop" role="presentation" onMouseDown={(event) => { if (event.currentTarget === event.target && !busy) setUploadModalOpen(false); }}><div className="tools-media-upload-dialog" role="dialog" aria-modal="true" aria-labelledby="tools-media-upload-title" onMouseDown={(event) => event.stopPropagation()}><header><div><h2 id="tools-media-upload-title">Tambah media</h2><p>Simpan gambar, video, atau audio ke Google Drive.</p></div><button className="icon-button" aria-label="Tutup tambah media" disabled={busy} onClick={() => setUploadModalOpen(false)}><Icon name="close" /></button></header><div className="tools-media-upload-form"><label>Album / folder<select value={uploadAlbum} onChange={(event) => setUploadAlbum(event.target.value)}><option value="">Tanpa album</option>{albums.map((album) => <option key={album} value={album}>{album}</option>)}<option value={NEW_ALBUM_VALUE}>+ Tambah album baru</option></select></label>{uploadAlbum === NEW_ALBUM_VALUE && <label>Nama album baru<input autoFocus value={newAlbumInput} onChange={(event) => setNewAlbumInput(event.target.value)} placeholder="Contoh: Campaign / Opening RUMA / Reels" /></label>}<div className={`tools-media-dropzone tools-media-upload-dropzone ${dragActive ? "active" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragActive(true); }} onDragLeave={() => setDragActive(false)} onDrop={(event) => { event.preventDefault(); setDragActive(false); acceptFiles(event.dataTransfer.files); }}><Icon name="upload" size={20} /><strong>Tarik media ke sini</strong><span>Gambar, video, atau audio · maksimal 50 GB per file</span>{upload ? <><b>{upload.name} · {upload.percent}%</b><progress max={100} value={upload.percent} /><button className="button button-soft button-sm" onClick={() => uploadAbortRef.current?.abort()}>Batalkan</button></> : <button className="button button-primary" disabled={busy || !connection.connected} onClick={() => inputRef.current?.click()}>Pilih file</button>}<input ref={inputRef} type="file" hidden multiple accept="image/*,video/*,audio/*" onChange={() => { if (inputRef.current?.files?.length) acceptFiles(inputRef.current.files); }} /></div>{error && <div className="tools-media-note tools-media-error" role="alert"><Icon name="alert" size={15} />{error}</div>}</div></div></div>}
-    {preview && <div className="media-preview-backdrop" role="presentation" onClick={() => setPreview(null)}><div className="media-preview-dialog" role="dialog" aria-modal="true" aria-label={preview.fileName} onClick={(event) => event.stopPropagation()}><button className="icon-button" aria-label="Tutup preview" onClick={() => setPreview(null)}><Icon name="close" /></button>{preview.mimeType.startsWith("video/") ? <video src={`/api/gallery/drive/assets/${encodeURIComponent(preview.id)}/content${preview.compressionStatus === "compressed" ? "?version=compressed" : ""}`} controls autoPlay /> : preview.mimeType.startsWith("audio/") ? <audio src={`/api/gallery/drive/assets/${encodeURIComponent(preview.id)}/content`} controls autoPlay /> : <img src={`/api/gallery/drive/assets/${encodeURIComponent(preview.id)}/content${preview.compressionStatus === "compressed" ? "?version=compressed" : ""}`} alt={preview.fileName} />}</div></div>}
+    <SharedFileExplorer source="drive" active={active} layout={layout} setLayout={setLayout} files={sharedFiles}
+      online={Boolean(liveMode && connection.connected)} status={connection.connected ? "Drive terhubung" : "Drive belum terhubung"}
+      error={error || (!liveMode ? "GDRIVE tersedia saat login workspace." : !connection.connected ? "Super Admin dapat menghubungkan Google Drive melalui Tools → Setting." : "")}
+      canWrite={Boolean(canWrite)} busy={busy} onRefresh={() => void syncDrive()} onUpload={uploadOne}
+      onOpen={(file) => { if (previewableFile(file.mime)) setPreview(assetFor(file)); }}
+      onDownload={(file, compressed) => {
+        const anchor = document.createElement("a"); anchor.href = `/api/gallery/drive/assets/${encodeURIComponent(file.id)}/content?download=1${compressed ? "&version=compressed" : ""}`; anchor.click();
+      }}
+      onDelete={(file) => void removeAsset(assetFor(file))} onCompress={(file) => void compress(assetFor(file))} getThumbnail={getThumbnail}
+    />
+    {preview && <dialog ref={previewDialog} className="lan-preview" aria-label={preview.fileName} onClose={() => setPreview(null)}>
+      <button type="button" className="button button-soft" onClick={() => previewDialog.current?.close()}>Tutup preview</button>
+      {preview.mimeType.startsWith("video/") ? <video src={`/api/gallery/drive/assets/${encodeURIComponent(preview.id)}/content${preview.compressionStatus === "compressed" ? "?version=compressed" : ""}`} controls autoPlay />
+        : preview.mimeType.startsWith("audio/") ? <audio src={`/api/gallery/drive/assets/${encodeURIComponent(preview.id)}/content`} controls autoPlay />
+          : <img src={`/api/gallery/drive/assets/${encodeURIComponent(preview.id)}/content${preview.compressionStatus === "compressed" ? "?version=compressed" : ""}`} alt={preview.fileName} />}
+    </dialog>}
+
   </>;
-}
-
-function MediaCard({ asset, onOpen, onDelete, onCompress, onDownload, isSuperAdmin, canDelete, canCompress, busy }: {
-  asset: MediaAsset; onOpen: () => void; onDelete: () => void; onCompress: () => void; onDownload: (compressed: boolean) => void;
-  isSuperAdmin: boolean; canDelete: boolean; canCompress: boolean; busy: boolean;
-}) {
-  const [thumbnailFailed, setThumbnailFailed] = useState(false);
-  const hasCompressed = asset.compressionStatus === "compressed" && Boolean(asset.compressedFileId);
-  const canThumbnail = !thumbnailFailed && (asset.mimeType.startsWith("image/") || asset.mimeType.startsWith("video/"));
-  const size = (hasCompressed ? asset.compressedByteSize : asset.byteSize) || 0;
-  return <article className="tools-media-card"><button className="tools-media-thumb" onClick={onOpen} aria-label={`Buka ${asset.fileName}`}>{canThumbnail ? <img src={`/api/gallery/drive/assets/${encodeURIComponent(asset.id)}/thumbnail`} alt="" loading="lazy" onError={() => setThumbnailFailed(true)} /> : <span className="tools-media-type"><Icon name={asset.mimeType.startsWith("video/") ? "film" : "cloud"} size={25} /><small>{asset.mimeType.startsWith("video/") ? "VIDEO" : asset.mimeType.startsWith("audio/") ? "AUDIO" : "DRIVE"}</small></span>}</button><div className="tools-media-card-info"><strong title={asset.fileName}>{asset.fileName}</strong><span>{asset.folderPath || "Tanpa album"}</span><div><span>{hasCompressed ? "Versi ringan" : "Asli"}</span><span>{formatBytes(size)}</span></div><div className="tools-media-card-actions"><button className="button button-soft button-sm" onClick={onOpen}><Icon name="eye" size={13} />Preview</button>{isSuperAdmin && canCompress && /^(image|video)\//.test(asset.mimeType) && !hasCompressed && <button className="button button-soft button-sm" disabled={busy} onClick={onCompress}><Icon name="sparkles" size={13} />{asset.compressionStatus === "queued" ? "Berjalan" : "Kompres"}</button>}{hasCompressed && <button className="button button-soft button-sm" onClick={() => onDownload(true)}><Icon name="download" size={13} />Ringan</button>}<button className="button button-soft button-sm" onClick={() => onDownload(false)}><Icon name="download" size={13} />Asli</button>{canDelete && <button className="icon-button media-delete" title="Pindahkan ke Sampah Google Drive" aria-label={`Hapus ${asset.fileName}`} disabled={busy} onClick={onDelete}><Icon name="trash" size={14} /></button>}</div></div></article>;
-}
-
-function formatBytes(value: number) {
-  if (!value) return "0 B";
-  const units = ["B", "KB", "MB", "GB", "TB"];
-  const index = Math.min(Math.floor(Math.log(value) / Math.log(1024)), units.length - 1);
-  return `${(value / Math.pow(1024, index)).toFixed(index ? 1 : 0)} ${units[index]}`;
 }

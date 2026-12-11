@@ -2,6 +2,8 @@ import { galleryErrorResponse, galleryJson, requireGalleryDriveAccess } from "@/
 import { signGooglePayload } from "@/lib/google-drive/crypto";
 import { cleanOptionalFolderPath, createResumableUpload, getDriveConnection, newUploadId, validateMediaUpload } from "@/lib/google-drive/service";
 
+import { sharedUploadMime } from "@/lib/shared-files";
+
 export const runtime = "nodejs";
 
 export async function POST(request: Request) {
@@ -9,6 +11,7 @@ export async function POST(request: Request) {
     const { admin, workspaceId, userId } = await requireGalleryDriveAccess(request, ["owner", "member"]);
     const body = await request.json().catch(() => ({})) as { folderPath?: string; fileName?: string; mimeType?: string; byteSize?: number };
     const fileName = validateMediaUpload(String(body.fileName || ""), String(body.mimeType || ""), Number(body.byteSize));
+    body.mimeType = sharedUploadMime(fileName, String(body.mimeType || ""));
     const folderPath = cleanOptionalFolderPath(String(body.folderPath || ""));
     const connection = await getDriveConnection(admin, workspaceId);
     if (!connection) return galleryJson({ error: "Google Drive belum dihubungkan oleh Super Admin." }, 409);
