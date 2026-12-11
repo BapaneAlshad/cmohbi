@@ -22,6 +22,7 @@ async function requestPermit<T>(purpose: "access" | "start" | "setup" | "check",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ purpose, url }),
     cache: "no-store",
+    signal: AbortSignal.timeout(10000),
   }));
 }
 
@@ -44,6 +45,7 @@ export function GalleryLan({ liveMode, isOwner, canWrite, notify }: {
 }) {
   const permit = useRef<Permit | null>(null);
   const sequence = useRef(0);
+  const refreshing = useRef(false);
   const [files, setFiles] = useState<FileRecord[]>([]);
   const [trash, setTrash] = useState<TrashRecord[]>([]);
   const [showTrash, setShowTrash] = useState(false);
@@ -87,29 +89,35 @@ export function GalleryLan({ liveMode, isOwner, canWrite, notify }: {
   }, [getPermit]);
 
   const refresh = useCallback(async (signal?: AbortSignal) => {
+    if (refreshing.current) return;
+    refreshing.current = true;
     const request = ++sequence.current;
-    if (!liveMode) { setStatus("setup"); return; }
     try {
-      await getPermit();
-    } catch (error) {
-      if (request !== sequence.current || signal?.aborted) return;
-      setStatus("setup");
-      setConnectionError(message(error));
-      return;
-    }
-    try {
-      const { data } = await send<{ files: FileRecord[] }>("/files");
-      const trashResult = showTrash && isOwner ? await send<{ files: TrashRecord[] }>("/trash") : null;
-      if (request !== sequence.current || signal?.aborted) return;
-      setFiles(data.files);
-      if (trashResult) setTrash(trashResult.data.files);
-      setStatus("online");
-      setConnectionError("");
-      setLaunch(null);
-    } catch (error) {
-      if (request !== sequence.current || signal?.aborted) return;
-      setStatus("offline");
-      setConnectionError(message(error));
+      if (!liveMode) { setStatus("setup"); return; }
+      try {
+        await getPermit();
+      } catch (error) {
+        if (request !== sequence.current || signal?.aborted) return;
+        setStatus("setup");
+        setConnectionError(message(error));
+        return;
+      }
+      try {
+        const { data } = await send<{ files: FileRecord[] }>("/files");
+        const trashResult = showTrash && isOwner ? await send<{ files: TrashRecord[] }>("/trash") : null;
+        if (request !== sequence.current || signal?.aborted) return;
+        setFiles(data.files);
+        if (trashResult) setTrash(trashResult.data.files);
+        setStatus("online");
+        setConnectionError("");
+        setLaunch(null);
+      } catch (error) {
+        if (request !== sequence.current || signal?.aborted) return;
+        setStatus("offline");
+        setConnectionError(message(error));
+      }
+    } finally {
+      refreshing.current = false;
     }
   }, [getPermit, isOwner, liveMode, send, showTrash]);
 

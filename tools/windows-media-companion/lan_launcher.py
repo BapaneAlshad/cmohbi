@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import ctypes
 import hashlib
-import ipaddress
 import json
+import logging
+from logging.handlers import RotatingFileHandler
 import os
 import socket
 import sqlite3
@@ -61,9 +62,12 @@ def take_mutex(config_file: Path):
     kernel.CreateMutexW.argtypes = (wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR)
     kernel.CreateMutexW.restype = wintypes.HANDLE
     kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
-    name = "Local\\NgapayaStorage-" + hashlib.sha256(str(config_file).lower().encode()).hexdigest()
+    name = "Global\\NgapayaStorage-" + hashlib.sha256(str(config_file).lower().encode()).hexdigest()
     mutex = kernel.CreateMutexW(None, False, name)
     if not mutex:
+        if ctypes.get_last_error() == 5:
+            # A storage task owned by SYSTEM may already hold this mutex.
+            return None
         raise ctypes.WinError(ctypes.get_last_error())
     if ctypes.get_last_error() == 183:
         kernel.CloseHandle(mutex)
@@ -83,34 +87,15 @@ def consume_start_permit(directory: Path, permit: dict):
 def storage_address(url: str) -> tuple[str, int]:
     target = urlsplit(url)
     port = target.port if target.port is not None else PORT
-    if not 1024 <= port <= 65535:
+    if target.scheme != "https" or not target.hostname or not 1024 <= port <= 65535:
         raise ValueError("Port Storage LAN harus antara 1024 dan 65535.")
-    networks = tuple(ipaddress.ip_network(cidr) for cidr in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"))
-    local_addresses: set[str] = set()
-    try:
-        local_addresses = {
-            entry[4][0]
-            for entry in socket.getaddrinfo(socket.gethostname(), 0, socket.AF_INET, socket.SOCK_STREAM)
-            if entry[4][0] not in {"0.0.0.0", "127.0.0.1"}
-        }
-    except socket.gaierror:
-        pass
-    try:
-        addresses = {entry[4][0] for entry in socket.getaddrinfo(target.hostname, port, socket.AF_INET, socket.SOCK_STREAM)}
-    except socket.gaierror:
-        addresses = set()
-    if len(addresses) != 1:
-        raise ValueError("DNS kantor harus mengarah ke satu alamat IPv4 PC storage.")
-    address = addresses.pop()
-    if not any(ipaddress.ip_address(address) in network for network in networks):
-        raise ValueError("Subdomain Storage LAN harus mengarah ke IP lokal PC.")
-    if local_addresses and address not in local_addresses:
-        current = ", ".join(sorted(local_addresses))
-        raise ValueError(f"DNS Storage LAN menunjuk ke {address}, tetapi IP PC ini adalah {current}. Ubah A record lan.ngapaya.my.id ke IP PC yang sedang aktif atau gunakan reservasi DHCP, lalu jalankan ulang.")
-    return address, port
+    # DNS identifies the server for clients, not the interface to bind. Listening
+    # on the local interfaces survives DHCP renewal and late network startup.
+    # Host/Origin validation, signed permits and the LAN firewall still apply.
+    return "0.0.0.0", port
 
 
-def serve(config_file: Path, permit: dict, config: dict):
+def serve(config_file: Path, permit: dict | None, config: dict):
     guard = take_mutex(config_file)
     if guard is None:
         print("Storage LAN sudah aktif. Alamat HTTPS:", config["url"], flush=True)
@@ -122,7 +107,8 @@ def serve(config_file: Path, permit: dict, config: dict):
         private_paths = (config_file, Path(config["certificate"]), Path(config["privateKey"]))
         if any(root in path.resolve().parents for path in private_paths):
             raise ValueError("Pilih folder storage yang terpisah dari konfigurasi dan sertifikat.")
-        consume_start_permit(config_file.parent, permit)
+        if permit is not None:
+            consume_start_permit(config_file.parent, permit)
         stop.unlink(missing_ok=True)
         storage = Storage(root)
         with LanServer(config, storage, storage_address(config["url"])) as server:
@@ -134,11 +120,24 @@ def serve(config_file: Path, permit: dict, config: dict):
 
             def watch():
                 seconds = 0
+                certificates = tuple(Path(config[key]).stat().st_mtime_ns for key in ("certificate", "privateKey"))
                 while not finished.wait(1):
                     if stop.exists():
                         server.shutdown()
                         return
                     seconds += 1
+                    if seconds % 60 == 0:
+                        try:
+                            current = tuple(Path(config[key]).stat().st_mtime_ns for key in ("certificate", "privateKey"))
+                            if current != certificates:
+                                import ssl
+                                tls = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
+                                tls.minimum_version = ssl.TLSVersion.TLSv1_2
+                                tls.load_cert_chain(config["certificate"], config["privateKey"])
+                                server.tls = tls
+                                certificates = current
+                        except (OSError, ValueError):
+                            logging.exception("Sertifikat baru belum dapat dimuat; memakai sertifikat aktif.")
                     if seconds >= 86400:
                         try:
                             storage.clean()
@@ -158,8 +157,33 @@ def serve(config_file: Path, permit: dict, config: dict):
         kernel.CloseHandle(mutex)
 
 
+def daemon(config_file: Path):
+    """Local Windows startup only. Every HTTP operation still requires a permit."""
+    handler = RotatingFileHandler(config_file.with_name("storage-service.log"), maxBytes=1024 * 1024, backupCount=3, encoding="utf-8")
+    logging.basicConfig(level=logging.INFO, handlers=[handler], format="%(asctime)s %(levelname)s %(message)s")
+    delay = 5
+    while True:
+        try:
+            config = json.loads(config_file.read_text(encoding="utf-8-sig"))
+            logging.info("Memulai Storage LAN otomatis")
+            serve(config_file, None, config)
+            return
+        except Exception:
+            logging.exception("Storage LAN akan dicoba lagi dalam %s detik", delay)
+            stop = config_file.with_name("stop.request")
+            for _ in range(delay):
+                if stop.exists():
+                    stop.unlink(missing_ok=True)
+                    return
+                time.sleep(1)
+            delay = min(delay * 2, 60)
+
+
 def main():
     path = config_path()
+    if len(sys.argv) == 3 and sys.argv[1] == "--daemon":
+        daemon(Path(sys.argv[2]).resolve(strict=True))
+        return
     if sys.argv[1:] == ["--stop"]:
         path.with_name("stop.request").touch()
         return

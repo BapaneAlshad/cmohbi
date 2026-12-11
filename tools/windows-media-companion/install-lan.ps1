@@ -103,3 +103,4 @@ $shortcut.WorkingDirectory = $appDirectory
 $shortcut.Save()
 Write-Host 'Pemasangan selesai. Klik Jalankan Storage LAN di Gallery LAN.'
 Write-Host 'Simpan file pemasangan di tempat privat atau hapus setelah pemasangan.'
+Write-Host 'Untuk storage otomatis sejak Windows mulai, jalankan enable-lan-autostart.ps1 sebagai Administrator satu kali.'

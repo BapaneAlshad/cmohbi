@@ -18,7 +18,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/windows-media-companion"))
-from lan_launcher import consume_start_permit, parse_launch_uri, storage_address, take_mutex
+from lan_launcher import consume_start_permit, daemon, parse_launch_uri, storage_address, take_mutex
 from lan_storage import Handler, LanServer, RETENTION, Storage, StorageError, verify_permit
 
 
@@ -64,18 +64,32 @@ class StorageTests(unittest.TestCase):
                 verify_permit(invalid, CONFIG, "start")
 
     def test_launcher_resolves_the_configured_port(self):
-        with patch("lan_launcher.socket.getaddrinfo", return_value=[(0, 0, 0, "", ("192.168.0.108", 9876))]) as dns:
-            self.assertEqual(storage_address("https://storage.example.com:9876"), ("192.168.0.108", 9876))
-            self.assertEqual(dns.call_args.args[:2], ("storage.example.com", 9876))
+        self.assertEqual(storage_address("https://storage.example.com:9876"), ("0.0.0.0", 9876))
 
-    def test_launcher_explains_when_dns_points_to_another_device(self):
+    def test_launcher_starts_even_when_dns_is_stale_or_unavailable(self):
         def lookup(hostname, port, *args):
             address = "192.168.0.119" if hostname != "storage.example.com" else "192.168.0.104"
             return [(0, 0, 0, "", (address, port))]
 
         with patch("lan_launcher.socket.getaddrinfo", side_effect=lookup):
-            with self.assertRaisesRegex(ValueError, r"menunjuk ke 192\.168\.0\.104.*192\.168\.0\.119"):
-                storage_address("https://storage.example.com:9876")
+            self.assertEqual(storage_address("https://storage.example.com:9876"), ("0.0.0.0", 9876))
+        with patch("lan_launcher.socket.getaddrinfo", side_effect=OSError("DNS offline")):
+            self.assertEqual(storage_address("https://storage.example.com:8766"), ("0.0.0.0", 8766))
+
+    def test_background_storage_retries_failure_without_browser_start_permit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            config = Path(tmp) / "storage.json"
+            config.write_text(json.dumps(CONFIG), encoding="utf-8")
+            with patch("lan_launcher.serve", side_effect=[OSError("Network not ready"), None]) as serve, \
+                    patch("lan_launcher.time.sleep") as sleep, \
+                    patch("lan_launcher.logging.basicConfig"), \
+                    patch("lan_launcher.logging.exception"), \
+                    patch("lan_launcher.logging.info"), \
+                    patch("lan_launcher.RotatingFileHandler"):
+                daemon(config)
+                self.assertEqual(serve.call_count, 2)
+                self.assertEqual(serve.call_args.args, (config, None, CONFIG))
+                self.assertEqual(sleep.call_count, 5)
 
     @unittest.skipUnless(os.name == "nt", "Windows mutex")
     def test_single_windows_instance(self):

@@ -13,7 +13,15 @@ Jika launcher lama sudah terpasang, hentikan storage dan unduh file pemasangan b
 
 Folder disk menjadi sumber daftar file, termasuk file yang disalin dari File Explorer. Anggota aktif dapat mengunggah dan memindahkan file ke Sampah. Viewer hanya dapat melihat dan mengunduh. Super Admin dapat memulihkan file selama 30 hari. File kedaluwarsa dibersihkan saat storage mulai dan setiap hari selama aktif.
 
-Tekan **Ctrl+C** di terminal atau gunakan shortcut desktop **Hentikan Storage LAN** untuk menghentikan proses. Biarkan terminal terbuka selama storage dipakai. Menutup tab browser tetap membiarkan storage aktif. Jalankan ulang storage setelah PC mati atau reboot.
+### Mulai otomatis sejak PC menyala
+
+Setelah pemasangan pertama, jalankan `enable-lan-autostart.ps1` sekali sebagai Administrator pada PC storage. Script memasang tugas **Ngapaya Storage LAN** pada startup Windows dengan akun pemilik konfigurasi dan hak terbatas (S4U, tanpa menyimpan password), membuka port hanya pada profil Private dan subnet lokal, serta menonaktifkan sleep/hibernate saat listrik AC tersambung. File storage dan sertifikat harus berada di disk lokal, tidak terenkripsi EFS.
+
+Storage berjalan tanpa terminal dan tanpa perlu membuka website atau login Windows. Proses mencoba ulang setiap 5–60 detik ketika folder/sertifikat belum siap atau server gagal mulai. Task Scheduler memulai ulang proses yang crash. Log terbatas ukurannya tersedia di `%LOCALAPPDATA%\Ngapaya Storage\storage-service.log`. Sertifikat yang diperbarui pada path yang sama dimuat ulang dalam sekitar satu menit; penerbitan/perpanjangan sertifikat tetap dilakukan klien ACME.
+
+Listener memakai antarmuka IPv4 lokal sehingga perubahan IP atau DNS belum siap tidak menggagalkan start. **Klien tetap membutuhkan DNS yang menunjuk ke IP PC:** buat reservasi DHCP berdasarkan MAC Ethernet PC, lalu arahkan record A subdomain ke IP reservasi itu. Jangan memakai IP perangkat lain, jangan membuka port router ke internet. Semua operasi file tetap memerlukan izin login Ngapaya; mengaktifkan autostart tidak memberi akses anonim.
+
+Mode manual dengan **Jalankan Storage LAN** tetap tersedia. Tekan **Ctrl+C** di terminal manual atau gunakan shortcut **Hentikan Storage LAN** untuk menghentikan server. Penghentian yang disengaja tetap dihormati sampai dijalankan kembali atau PC restart. Matikan tugas di Task Scheduler bila ingin menonaktifkan autostart permanen.
 
 ## Gallery GDrive
 
