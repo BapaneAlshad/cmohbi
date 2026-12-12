@@ -89,6 +89,7 @@ export function AppShell() {
   const [notificationOpen, setNotificationOpen] = useState(false);
   const [developmentPaywallOpen, setDevelopmentPaywallOpen] = useState(false);
   const [requestedCampaignId, setRequestedCampaignId] = useState<string | null>(null);
+  const [requestedCampaignTab, setRequestedCampaignTab] = useState<"overview" | "content">("overview");
   const [supabase] = useState(() => createSupabaseBrowserClient());
   const hydrated = useRef(false);
   const dataRef = useRef(data);
@@ -1072,7 +1073,7 @@ export function AppShell() {
     return saved;
   };
 
-  const common = { saveCampaign, saveInfluencerProfile, deleteInfluencerProfile, saveInfluencerTheme, deleteInfluencerTheme, saveInfluencerBooking, deleteInfluencerBooking, setInfluencerBookingPayment, saveCampaignTimeline, saveCampaignMembers, createCampaignDiscussionNote, setCampaignNoteDashboardPin, createCampaignExpense, data, identity, mutateTask, deleteTask, decideTaskStatus, openTaskEditor, refreshTaskBoard, taskBoardError, saveCampaignKpi, openModal, openResetPin, navigate, notify, notifyAction, setData, getAccessToken, refreshData, campaignLifecycleAction, requestedCampaignId, onCampaignOpened: () => setRequestedCampaignId(null), uploadMedia, uploadOwnAvatar, workspaceId: liveContext?.workspaceId, liveMode: Boolean(supabase && liveContext), supabaseClient: supabase };
+  const common = { saveCampaign, saveInfluencerProfile, deleteInfluencerProfile, saveInfluencerTheme, deleteInfluencerTheme, saveInfluencerBooking, deleteInfluencerBooking, setInfluencerBookingPayment, saveCampaignTimeline, saveCampaignMembers, createCampaignDiscussionNote, setCampaignNoteDashboardPin, createCampaignExpense, data, identity, mutateTask, deleteTask, decideTaskStatus, openTaskEditor, refreshTaskBoard, taskBoardError, saveCampaignKpi, openModal, openResetPin, navigate, notify, notifyAction, setData, getAccessToken, refreshData, campaignLifecycleAction, requestedCampaignId, requestedCampaignTab, openCalendarCampaign: (campaignId: EntityId) => { setRequestedCampaignTab("content"); setRequestedCampaignId(String(campaignId)); navigate("campaigns"); }, onCampaignOpened: () => { setRequestedCampaignId(null); setRequestedCampaignTab("overview"); }, uploadMedia, uploadOwnAvatar, workspaceId: liveContext?.workspaceId, liveMode: Boolean(supabase && liveContext), supabaseClient: supabase };
 
   const authenticate = async (action: "login" | "signup", name: string, username: string, email: string, whatsapp: string, pin: string) => {
     const demo = action === "login" && !supabase && demoLoginAllowed()
@@ -1130,7 +1131,7 @@ export function AppShell() {
     </main>
     <div className={`toast ${toast ? "show" : ""}`} role="status">{toast?.message}{toast?.action && <button type="button" onClick={() => { toast.action?.(); setToast(null); }}>{toast.actionLabel}</button>}</div>
     {modal === "task" && isTaskManager(identity) && <TaskDialog key={`${editingTaskId ?? "new"}-${newTaskCampaignId ?? "none"}`} data={data} task={editingTaskId == null ? null : data.tasks.find((task) => String(task.id) === String(editingTaskId))} initialCampaignId={newTaskCampaignId} onClose={closeModal} onSave={saveTask} />}
-    {modal && modal !== "task" && (modal !== "campaign" || isTaskManager(identity)) && <AppModal createCampaignRecord={createCampaignRecord} type={modal} data={data} close={closeModal} identity={identity} notify={notify} resetPin={resetPin} resetUser={resetUser} changePin={changePin} createUser={createUser} setData={setData} onCampaignCreated={(campaignId) => { setRequestedCampaignId(campaignId); setView("campaigns"); }} />}
+    {modal && modal !== "task" && (modal !== "campaign" || isTaskManager(identity)) && <AppModal createCampaignRecord={createCampaignRecord} type={modal} data={data} close={closeModal} identity={identity} notify={notify} resetPin={resetPin} resetUser={resetUser} changePin={changePin} createUser={createUser} setData={setData} onCampaignCreated={(campaignId) => { setRequestedCampaignTab("overview"); setRequestedCampaignId(campaignId); setView("campaigns"); }} />}
     {developmentPaywallOpen && !canManageUsers(identity) && <DevelopmentPaywallDialog onClose={() => setDevelopmentPaywallOpen(false)} />}
     {authMode === "live" && liveContext && <HermesChat identity={identity} getAccessToken={getAccessToken} />}
   </div>;

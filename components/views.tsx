@@ -11,7 +11,6 @@ import { useJakartaToday } from "./use-jakarta-today";
 import { calendarDay, campaignExecutionProgress, validThemeColor } from "@/lib/campaign-timeline";
 import { CampaignWorkspace } from "./campaign/campaign-workspace";
 import { campaignPeriodLabel } from "@/lib/campaign-form";
-import { calendarMonthCells, calendarMonthTitle, workspaceContentByDate } from "@/lib/campaign-content-calendar";
 import { formatDisplayDate, formatDisplayDateTime, formatTaskDeadline } from "@/lib/date-format";
 import { displayInfluencerBookingStatus, displayInfluencerPaymentStatus, influencerBookingStatusTone, influencerPaymentStatusTone } from "@/lib/campaign-influencer";
 import { canManageUsers, accessLevels, userAccessLevel } from "@/lib/user-management";
@@ -52,6 +51,8 @@ export type CommonProps = CampaignInfluencerActions & {
   liveMode?: boolean;
   campaignLifecycleAction?: (campaignId: EntityId, action: "archive" | "unarchive" | "trash" | "restore" | "permanent-delete", pin?: string) => Promise<void>;
   requestedCampaignId?: string | null;
+  requestedCampaignTab?: "overview" | "content";
+  openCalendarCampaign: (campaignId: EntityId) => void;
   onCampaignOpened?: () => void;
 };
 
@@ -299,9 +300,9 @@ function BrandTextField({ label, value, onChange, type = "text", required = fals
 function BrandTextArea({ label, value, onChange, placeholder = "" }: { label: string; value: string; onChange: (value: string) => void; placeholder?: string }) { return <div className="form-field"><label>{label}</label><textarea className="modal-input brand-dialog-textarea" value={value} onChange={(event) => onChange(event.target.value)} placeholder={placeholder} maxLength={1000} /></div>; }
 function BrandImageField({ label, value, onChange, onFile, uploading }: { label: string; value: string; onChange: (value: string) => void; onFile: (file: File) => void; uploading: boolean }) { return <div className="form-field"><label>{label}</label><div className="brand-image-input"><input className="modal-input" type="url" value={value} onChange={(event) => onChange(event.target.value)} placeholder="https://..." /><label className="button button-soft button-sm"><Icon name="image" size={13} />{uploading ? "Mengunggah…" : "Upload"}<input type="file" accept="image/*" onChange={(event) => { const file = event.target.files?.[0]; if (file) onFile(file); event.currentTarget.value = ""; }} /></label></div></div>; }
 
-export function CampaignsView({ saveCampaign, saveInfluencerTheme, deleteInfluencerTheme, saveInfluencerBooking, deleteInfluencerBooking, setInfluencerBookingPayment, saveCampaignTimeline, saveCampaignMembers, createCampaignDiscussionNote, setCampaignNoteDashboardPin, createCampaignExpense, data, identity, openModal, navigate, notify, notifyAction, setData, getAccessToken, uploadMedia, workspaceId, campaignLifecycleAction, requestedCampaignId, onCampaignOpened, mutateTask, saveCampaignKpi, liveMode, openTaskEditor }: CommonProps) {
+export function CampaignsView({ saveCampaign, saveInfluencerTheme, deleteInfluencerTheme, saveInfluencerBooking, deleteInfluencerBooking, setInfluencerBookingPayment, saveCampaignTimeline, saveCampaignMembers, createCampaignDiscussionNote, setCampaignNoteDashboardPin, createCampaignExpense, data, identity, openModal, navigate, notify, notifyAction, setData, getAccessToken, uploadMedia, workspaceId, campaignLifecycleAction, requestedCampaignId, requestedCampaignTab, onCampaignOpened, mutateTask, saveCampaignKpi, liveMode, openTaskEditor }: CommonProps) {
   const today = useJakartaToday();
-  const [initialTab, setInitialTab] = useState<"overview" | "timeline">("overview");
+  const [initialTab, setInitialTab] = useState<"overview" | "timeline" | "content">("overview");
   const [selectedCampaignId, setSelectedCampaignId] = useState<EntityId | null>(null);
   const [brandFilter, setBrandFilter] = useState("Semua");
   const [campaignView, setCampaignView] = useState<"cards" | "timeline">("cards");
@@ -321,13 +322,13 @@ export function CampaignsView({ saveCampaign, saveInfluencerTheme, deleteInfluen
 
   useEffect(() => {
     if (!requestedCampaignId) return;
-    const campaign = data.campaigns.find((item) => String(item.id) === requestedCampaignId && (item.lifecycleStatus || "active") === "active");
-    if (!campaign) return;
-    setSection("active");
-    setInitialTab("overview");
+    const campaign = data.campaigns.find((item) => String(item.id) === requestedCampaignId && item.lifecycleStatus !== "trashed");
+    if (!campaign) { onCampaignOpened?.(); return; }
+    setSection(campaign.lifecycleStatus === "archived" ? "archived" : "active");
+    setInitialTab(requestedCampaignTab ?? "overview");
     setSelectedCampaignId(campaign.id);
     onCampaignOpened?.();
-  }, [data.campaigns, onCampaignOpened, requestedCampaignId]);
+  }, [data.campaigns, onCampaignOpened, requestedCampaignId, requestedCampaignTab]);
 
   const runLifecycle = async (campaign: AppData["campaigns"][number], action: "archive" | "unarchive" | "trash" | "restore" | "permanent-delete", pin?: string) => {
     if (!canManage) return notify("Hanya Super Admin dapat mengelola lifecycle Campaign.");
@@ -413,77 +414,7 @@ export { TodoView } from "./todo-board";
 
 function FilterSelect({ label, value, values, onChange }: { label?: string; value: string; values: string[]; onChange: (value: string) => void }) { return <label className="filter-chip"><Icon name="filter" size={13} /><select className="select-clean" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>{values.map((item) => <option key={item}>{item}</option>)}</select></label>; }
 
-export function CalendarView({ data, openModal }: CommonProps) {
-  const today = useJakartaToday();
-  const [todayYear, todayMonth] = today.split("-").map(Number);
-  const currentMonth = todayYear * 12 + todayMonth - 1;
-  const [selectedMonth, setSelectedMonth] = useState<number | null>(null);
-  const month = selectedMonth ?? currentMonth;
-  const year = Math.floor(month / 12);
-  const monthIndex = month - year * 12;
-  const monthTitle = calendarMonthTitle(year, monthIndex);
-  const cells = calendarMonthCells(year, monthIndex);
-  const contentByDate = useMemo(() => workspaceContentByDate(data.content), [data.content]);
-  const count = cells.reduce((sum, cell) => sum + (cell.inMonth ? (contentByDate.get(cell.dateKey)?.length ?? 0) : 0), 0);
-
-  function changeMonth(delta: number) {
-    setSelectedMonth((previous) => {
-      const next = (previous ?? currentMonth) + delta;
-      return next === currentMonth ? null : next;
-    });
-  }
-
-  return (
-    <>
-      <PageHeading kicker="Operasional / Kalender Konten" title="Kalender konten"
-        description="Rencanakan konten Instagram, Facebook, dan TikTok secara terarah."
-        action={<PrimaryAction onClick={() => openModal("content")}>Jadwalkan konten</PrimaryAction>} />
-      <div className="calendar-layout">
-        <section className="card calendar-card" aria-label={`Kalender konten ${monthTitle}`}>
-          <div className="calendar-header">
-            <div className="month-title" aria-live="polite">{monthTitle}<span>{count} konten terjadwal</span></div>
-            <div className="month-actions">
-              <button type="button" className="button button-soft button-sm" onClick={() => setSelectedMonth(null)}>Hari ini</button>
-              <button type="button" className="icon-button" onClick={() => changeMonth(-1)} aria-label="Bulan sebelumnya"><Icon name="chevron-left" /></button>
-              <button type="button" className="icon-button" onClick={() => changeMonth(1)} aria-label="Bulan berikutnya"><Icon name="chevron-right" /></button>
-            </div>
-          </div>
-          <div className="calendar-week">{["Sen", "Sel", "Rab", "Kam", "Jum", "Sab", "Min"].map((day) => <span key={day}>{day}</span>)}</div>
-          <div className="calendar-grid">
-            {cells.map(({ dateKey, day, inMonth }) => {
-              const isToday = inMonth && dateKey === today;
-              const items = inMonth ? contentByDate.get(dateKey) : undefined;
-              return (
-                <div className={`calendar-cell ${inMonth ? "" : "muted"} ${isToday ? "today" : ""}`} key={dateKey}>
-                  <time dateTime={dateKey} className="day-number" aria-current={isToday ? "date" : undefined}>{day}</time>
-                  {items?.map((item) => (
-                    <span key={item.id} title={item.title}
-                      className={`calendar-event ${item.platform === "TikTok" ? "orange" : item.platform === "Facebook" ? "green" : ""}`}>
-                      {item.title}
-                    </span>
-                  ))}
-                </div>
-              );
-            })}
-          </div>
-        </section>
-        <section className="card" aria-labelledby="workspace-calendar-moments">
-          <div className="card-header">
-            <div><h2 className="card-title" id="workspace-calendar-moments">Momen relevan</h2><p className="card-subtitle">{monthTitle}</p></div>
-          </div>
-          {monthIndex === 9 ? (
-            <div className="moment-list">
-              <Moment date="10" title="Hari Kesehatan Mental" meta="Instagram · Edukasi" />
-              <Moment date="16" title="Hari Pangan Sedunia" meta="Facebook · Brand story" />
-              <Moment date="28" title="Hari Sumpah Pemuda" meta="TikTok · Short video" />
-            </div>
-          ) : <p className="card-subtitle">Belum ada momen untuk bulan ini.</p>}
-        </section>
-      </div>
-    </>
-  );
-}
-function Moment({ date, title, meta }: { date: string; title: string; meta: string }) { return <div className="moment-item"><div className="moment-date">{date}</div><div className="moment-copy"><strong>{title}</strong><span>{meta}</span></div><Icon name="chevron-right" size={14} /></div>; }
+export { CalendarView } from "./workspace-content-calendar";
 
 export function RequestsView({ data, openModal, notify }: CommonProps) {
   return <><PageHeading kicker="Operasional / Request & Ide" title="Request & ide" description="Tangkap setiap masukan dan ubah ide baik menjadi pekerjaan nyata." action={<PrimaryAction onClick={() => openModal("request")}>Buat request</PrimaryAction>} />

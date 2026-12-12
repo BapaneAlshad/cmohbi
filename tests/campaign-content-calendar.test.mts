@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import type { Campaign, ContentItem, InfluencerSchedule, Task } from "../lib/types.ts";
 import { campaignCalendarEvents, calendarMonthCells, calendarMonthTitle, workspaceContentByDate } from "../lib/campaign-content-calendar.ts";
+import { workspaceCalendarEvents, filterWorkspaceCalendarEvents } from "../lib/workspace-calendar.ts";
 
 const campaign: Campaign = {
   id: "campaign-a", name: "Campaign A", brand: "HBI", objective: "", period: "", status: "Berjalan", progress: 0,
@@ -75,4 +76,35 @@ test("konten workspace dikelompokkan menurut tanggal WIB, termasuk jadwal pada p
   assert.deepEqual(grouped.get("2026-11-30")?.map(({ id }) => id), [3]);
   assert.deepEqual(grouped.get("2026-10-12")?.map(({ id }) => id), [6]);
   assert.equal(grouped.has("2027-02-29"), false);
+});
+
+test("workspace calendar combines active and archived campaign schedules without including trash or duplicate entries", () => {
+  const archive: Campaign = { ...campaign, id: "archive", name: "Arsip", lifecycleStatus: "archived" };
+  const trash: Campaign = { ...campaign, id: "trash", name: "Sampah", lifecycleStatus: "trashed" };
+  const events = workspaceCalendarEvents([campaign, archive, trash, campaign], [
+    makeTask(), makeTask(), makeTask({ id: "archived-task", campaign: archive.id, status: "Done" }),
+    makeTask({ id: "trashed-task", campaign: trash.id }), makeTask({ id: "not-content", contentCalendarType: null }),
+  ], [makeSchedule(), makeSchedule({ id: "archived-booking", campaignId: archive.id, campaign: archive.name, status: "Dibatalkan" })]);
+  assert.equal(events.length, 4);
+  assert.equal(events.filter((event) => event.archived).length, 2);
+  assert.ok(events.some((event) => event.task?.status === "Done"));
+  assert.ok(events.some((event) => event.schedule?.status === "Dibatalkan"));
+  assert.deepEqual(events.map((event) => event.date), Array(4).fill("2026-10-15"));
+});
+
+test("workspace calendar resolves legacy names only when unique and does not override explicit foreign campaign IDs", () => {
+  const schedules = [makeSchedule({ campaignId: null }), makeSchedule({ id: "missing-id", campaignId: "missing" }), makeSchedule({ id: "no-upload", uploadDate: null })];
+  assert.equal(workspaceCalendarEvents([campaign], [], schedules).length, 1);
+  assert.deepEqual(workspaceCalendarEvents([campaign, { ...campaign, id: "duplicate-name" }], [], schedules), []);
+  assert.deepEqual(workspaceCalendarEvents([campaign], [], [makeSchedule({ uploadDate: "2026-02-30" })]), []);
+});
+
+test("workspace source and campaign filters intersect without mutating all schedules", () => {
+  const other: Campaign = { ...campaign, id: "other", name: "Other" };
+  const events = workspaceCalendarEvents([campaign, other], [makeTask(), makeTask({ id: "other-task", campaign: other.id })], [makeSchedule()]);
+  assert.equal(filterWorkspaceCalendarEvents(events, "all", "all").length, 3);
+  assert.equal(filterWorkspaceCalendarEvents(events, "official", "all").length, 2);
+  assert.equal(filterWorkspaceCalendarEvents(events, "influencer", "campaign-a").length, 1);
+  assert.equal(filterWorkspaceCalendarEvents(events, "influencer", "other").length, 0);
+  assert.equal(events.length, 3);
 });
