@@ -55,6 +55,7 @@ export function StatusPill({ status, className = "" }: { status: string; classNa
     Berjalan: "status-active", Selesai: "status-done", Rencana: "status-plan",
     "Hampir selesai": "status-progress", "In Progress": "status-progress", Review: "status-review",
     Revisi: "status-revise", Done: "status-done", "To Do": "status-plan", Backlog: "status-review",
+    Ide: "status-plan", Produksi: "status-progress", Editing: "status-progress", "Siap tayang": "status-done", Terbit: "status-active",
     Baru: "status-review", Diproses: "status-progress", Disetujui: "status-done", Draf: "status-review",
     Tayang: "status-active", Aktif: "status-active", "Belum Dibayar": "status-revise",
     "Menunggu konfirmasi": "status-review", Terjadwal: "status-plan", "Sudah visit": "status-progress", Dibatalkan: "status-trashed",

@@ -6,6 +6,7 @@ import type { AppData, CampaignExpense, CampaignTimelineConfig, ContentItem, Ent
 import { formatCampaignPeriod } from "@/lib/campaign-form";
 import { formatDisplayDate, formatDisplayDateTime } from "@/lib/date-format";
 import { normalizeAccessRole, profileJobTitle } from "@/lib/user-management";
+import { contentPlanFromRow } from "../content-planning";
 
 const taskStatusToDatabase: Record<TaskStatus, string> = {
   Backlog: "backlog",
@@ -130,6 +131,9 @@ export async function loadWorkspaceData(
   currentUserEmail: string,
 ): Promise<AppData> {
   fallback = emptyWorkspaceData();
+  const plans = await client.from("content_plans").select("*").eq("workspace_id", workspaceId).order("updated_at", { ascending: false });
+  const plansMissing = plans.error && ["42P01", "PGRST205"].includes(plans.error.code);
+  if (plans.error && !plansMissing) throw plans.error;
   const [campaignResult, taskResult, memberResult, bookingResult, themeResult, accountResult, metricResult, postResult, inboxResult, requestResult, influencerResult, influencerSocialAccountResult, influencerRateCardResult, transactionResult, brandResult, brandMenuResult, notificationResult, campaignMembersResult, campaignNotesResult, adminNotesResult, adminNoteRecipientsResult, campaignExpenseResult] = await Promise.all([
     client.from("campaigns").select("*,campaign_members(user_id)").eq("workspace_id", workspaceId).order("created_at", { ascending: false }),
     client.from("tasks").select("*").eq("workspace_id", workspaceId).order("created_at", { ascending: true }),
@@ -361,6 +365,8 @@ export async function loadWorkspaceData(
 
   return {
     ...fallback,
+    contentPlans: (plans.data ?? []).map(contentPlanFromRow),
+    contentPlanningReady: !plansMissing,
     brands,
     content,
     socialAccounts: accountRows,

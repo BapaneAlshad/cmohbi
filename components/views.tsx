@@ -22,6 +22,9 @@ import { InfluencerProfileDialog } from "./influencer-profile-dialog";
 import { compactFollowerCount, influencerAccountUrl, influencerAvatarUrl, influencerWhatsAppUrl } from "@/lib/influencer-profiles";
 
 export type CommonProps = CampaignInfluencerActions & {
+  saveContentPlan: (input: import("@/lib/content-planning").ContentPlanInput, existing?: import("@/lib/content-planning").ContentPlan) => Promise<import("@/lib/content-planning").ContentPlan>;
+  deleteContentPlan: (plan: import("@/lib/content-planning").ContentPlan) => Promise<void>;
+  supabaseClient?: import("@supabase/supabase-js").SupabaseClient | null;
   saveCampaign: SaveCampaign;
   saveCampaignTimeline: (id: EntityId, phaseMode: boolean, phases: CampaignTimelinePhase[]) => Promise<void>;
   openTaskEditor: (id?: EntityId, campaignId?: EntityId) => void;
@@ -414,7 +417,7 @@ export { TodoView } from "./todo-board";
 
 function FilterSelect({ label, value, values, onChange }: { label?: string; value: string; values: string[]; onChange: (value: string) => void }) { return <label className="filter-chip"><Icon name="filter" size={13} /><select className="select-clean" aria-label={label} value={value} onChange={(event) => onChange(event.target.value)}>{values.map((item) => <option key={item}>{item}</option>)}</select></label>; }
 
-export { CalendarView } from "./workspace-content-calendar";
+export { ContentWorkspace as CalendarView } from "./content-planning";
 
 export function RequestsView({ data, openModal, notify }: CommonProps) {
   return <><PageHeading kicker="Operasional / Request & Ide" title="Request & ide" description="Tangkap setiap masukan dan ubah ide baik menjadi pekerjaan nyata." action={<PrimaryAction onClick={() => openModal("request")}>Buat request</PrimaryAction>} />

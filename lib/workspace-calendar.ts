@@ -1,9 +1,10 @@
 import type { Campaign, EntityId, InfluencerSchedule, Task } from "./types";
-import { campaignCalendarEvents, type CampaignCalendarEvent } from "./campaign-content-calendar.ts";
+import { campaignCalendarEvents, contentPlanCalendarEvents, type CampaignCalendarEvent } from "./campaign-content-calendar.ts";
+import type { ContentPlan } from "./content-planning.ts";
 
 export type WorkspaceCalendarEvent = CampaignCalendarEvent & {
   kind: "official" | "influencer";
-  campaignId: EntityId;
+  campaignId: EntityId | null;
   campaignName: string;
   brand: string;
   archived: boolean;
@@ -11,7 +12,7 @@ export type WorkspaceCalendarEvent = CampaignCalendarEvent & {
   schedule?: InfluencerSchedule;
 };
 
-export function workspaceCalendarEvents(campaigns: Campaign[], tasks: Task[], schedules: InfluencerSchedule[]): WorkspaceCalendarEvent[] {
+export function workspaceCalendarEvents(campaigns: Campaign[], tasks: Task[], schedules: InfluencerSchedule[], plans: ContentPlan[] = [], brands: { id: EntityId; name: string }[] = []): WorkspaceCalendarEvent[] {
   const allCampaigns = new Map(campaigns.map((campaign) => [String(campaign.id), campaign]));
   const byName = new Map<string, Campaign[]>();
   for (const campaign of allCampaigns.values()) {
@@ -28,7 +29,7 @@ export function workspaceCalendarEvents(campaigns: Campaign[], tasks: Task[], sc
   const result: WorkspaceCalendarEvent[] = [];
   for (const campaign of allCampaigns.values()) {
     if (campaign.lifecycleStatus === "trashed") continue;
-    for (const event of campaignCalendarEvents(campaign, tasks, linkedSchedules)) {
+    for (const event of campaignCalendarEvents(campaign, tasks, linkedSchedules, plans)) {
       if (seen.has(event.id)) continue;
       seen.add(event.id);
       const influencer = event.type === "influencer_upload";
@@ -36,6 +37,9 @@ export function workspaceCalendarEvents(campaigns: Campaign[], tasks: Task[], sc
         campaignName: campaign.name, brand: campaign.brand, archived: campaign.lifecycleStatus === "archived",
         task: influencer ? undefined : taskById.get(event.id), schedule: influencer ? scheduleById.get(event.id) : undefined });
     }
+  }
+  for (const plan of plans.filter(p => p.campaignId == null)) {
+    for (const event of contentPlanCalendarEvents(plan)) result.push({ ...event, kind: "official", campaignId: null, campaignName: "Tanpa campaign", brand: brands.find(b => String(b.id) === String(plan.brandId))?.name ?? "Brand", archived: false });
   }
   return result.sort((a, b) => a.date.localeCompare(b.date) || a.title.localeCompare(b.title, "id") || a.id.localeCompare(b.id));
 }

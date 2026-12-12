@@ -1,11 +1,13 @@
 import type { Campaign, ContentItem, InfluencerSchedule, Task } from "./types";
 import { jakartaDateKey } from "./campaign-timeline.ts";
 import { parseDateTime } from "./date-format.ts";
+import { validContentDate, type ContentPlan } from "./content-planning.ts";
 
 export type CampaignCalendarEvent = {
   id: string;
   date: string;
-  type: "feed_carousel" | "reels" | "influencer_upload";
+  type: "feed_carousel" | "reels" | "influencer_upload" | "official_content";
+  contentPlan?: ContentPlan;
   title: string;
   subtitle: string;
   status: string;
@@ -17,17 +19,18 @@ function isCalendarDate(value: string | null | undefined): value is string {
   return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
 }
 
-export function campaignCalendarEvents(campaign: Campaign, tasks: Task[], schedules: InfluencerSchedule[]) {
+export function campaignCalendarEvents(campaign: Campaign, tasks: Task[], schedules: InfluencerSchedule[], plans: ContentPlan[] = []) {
   const taskEvents: CampaignCalendarEvent[] = tasks.flatMap((task) => {
     const type = task.contentCalendarType;
     const date = task.dueDate;
+    if (plans.some(plan => plan.taskId != null && String(plan.taskId) === String(task.id))) return [];
     if (String(task.campaign ?? "") !== String(campaign.id) || (type !== "feed_carousel" && type !== "reels") || !isCalendarDate(date)) return [];
     return [{
       id: `task:${task.id}`,
       date,
       type,
       title: task.title,
-      subtitle: type === "feed_carousel" ? "Official · Feed / Carousel" : "Official · Reels",
+      subtitle: `${type === "feed_carousel" ? "Official · Feed / Carousel" : "Official · Reels"} · Deadline produksi (lama)`,
       status: task.status,
     }];
   });
@@ -47,7 +50,14 @@ export function campaignCalendarEvents(campaign: Campaign, tasks: Task[], schedu
     }];
   });
 
-  return [...taskEvents, ...influencerEvents].sort((left, right) => left.date.localeCompare(right.date) || left.title.localeCompare(right.title, "id"));
+  const editorial = plans.filter(plan => String(plan.campaignId ?? "") === String(campaign.id)).flatMap(contentPlanCalendarEvents);
+  return [...taskEvents, ...influencerEvents, ...editorial].sort((left, right) => left.date.localeCompare(right.date) || left.title.localeCompare(right.title, "id"));
+}
+
+export function contentPlanCalendarEvents(plan: ContentPlan): CampaignCalendarEvent[] {
+  if (!validContentDate(plan.publishDate)) return [];
+  return [{ id: `content:${plan.id}`, date: plan.publishDate, type: "official_content", title: plan.title,
+    subtitle: `Official · ${plan.format}${plan.publishTime ? ` · ${plan.publishTime} WIB` : ""}`, status: plan.status, contentPlan: plan }];
 }
 
 export function calendarMonthCells(year: number, monthIndex: number) {

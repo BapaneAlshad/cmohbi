@@ -67,6 +67,8 @@ export type NotificationKind = "task_created" | "task_changed" | "campaign_chang
 export interface NotificationItem { id: string; kind: NotificationKind; title: string; body: string; createdAt: string; readAt?: string | null; taskId?: EntityId | null; campaignId?: EntityId | null; target: "todo" | "campaigns" }
 
 export interface AppData {
+  contentPlans?: import("./content-planning").ContentPlan[];
+  contentPlanningReady?: boolean;
   campaignExpenses?: CampaignExpense[];
   campaignKpis?: CampaignKpi[];
   taskStatusHistory?: TaskStatusHistory[];

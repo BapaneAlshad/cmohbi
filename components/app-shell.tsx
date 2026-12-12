@@ -43,6 +43,8 @@ import { ToolsMediaView } from "./tools-media";
 import { GajiGuehView } from "./gaji-gueh";
 import { RumaSalesView } from "./ruma-sales";
 import { HermesChat } from "./hermes-chat";
+import { canManageContent, validateContentPlan, type ContentPlan, type ContentPlanInput } from "@/lib/content-planning";
+import { saveContentPlan as persistContentPlan, deleteContentPlan as persistContentPlanDelete } from "@/lib/supabase/content-planning-data";
 
 
 const operationalSnapshot = (value: AppData) => JSON.stringify([value.brands, value.content, value.requests, value.influencers, value.transactions, value.socialInbox]);
@@ -1073,7 +1075,34 @@ export function AppShell() {
     return saved;
   };
 
-  const common = { saveCampaign, saveInfluencerProfile, deleteInfluencerProfile, saveInfluencerTheme, deleteInfluencerTheme, saveInfluencerBooking, deleteInfluencerBooking, setInfluencerBookingPayment, saveCampaignTimeline, saveCampaignMembers, createCampaignDiscussionNote, setCampaignNoteDashboardPin, createCampaignExpense, data, identity, mutateTask, deleteTask, decideTaskStatus, openTaskEditor, refreshTaskBoard, taskBoardError, saveCampaignKpi, openModal, openResetPin, navigate, notify, notifyAction, setData, getAccessToken, refreshData, campaignLifecycleAction, requestedCampaignId, requestedCampaignTab, openCalendarCampaign: (campaignId: EntityId) => { setRequestedCampaignTab("content"); setRequestedCampaignId(String(campaignId)); navigate("campaigns"); }, onCampaignOpened: () => { setRequestedCampaignId(null); setRequestedCampaignTab("overview"); }, uploadMedia, uploadOwnAvatar, workspaceId: liveContext?.workspaceId, liveMode: Boolean(supabase && liveContext), supabaseClient: supabase };
+  const common = { saveContentPlan, deleteContentPlan, saveCampaign, saveInfluencerProfile, deleteInfluencerProfile, saveInfluencerTheme, deleteInfluencerTheme, saveInfluencerBooking, deleteInfluencerBooking, setInfluencerBookingPayment, saveCampaignTimeline, saveCampaignMembers, createCampaignDiscussionNote, setCampaignNoteDashboardPin, createCampaignExpense, data, identity, mutateTask, deleteTask, decideTaskStatus, openTaskEditor, refreshTaskBoard, taskBoardError, saveCampaignKpi, openModal, openResetPin, navigate, notify, notifyAction, setData, getAccessToken, refreshData, campaignLifecycleAction, requestedCampaignId, requestedCampaignTab, openCalendarCampaign: (campaignId: EntityId) => { setRequestedCampaignTab("content"); setRequestedCampaignId(String(campaignId)); navigate("campaigns"); }, onCampaignOpened: () => { setRequestedCampaignId(null); setRequestedCampaignTab("overview"); }, uploadMedia, uploadOwnAvatar, workspaceId: liveContext?.workspaceId, liveMode: Boolean(supabase && liveContext), supabaseClient: supabase };
+
+  async function saveContentPlan(input: ContentPlanInput, existing?: ContentPlan) {
+    if (!canManageContent(identity)) throw new Error("Akun ini hanya dapat membaca konten.");
+    const valid = validateContentPlan(input, dataRef.current);
+    const generation = sessionGeneration.current;
+    let saved: ContentPlan;
+    if (authMode === "live") {
+      if (!supabase || !liveContext || !dataRef.current.contentPlanningReady) throw new Error("Penyimpanan konten belum siap. Migrasi database diperlukan.");
+      saved = await persistContentPlan(supabase, liveContext.workspaceId, valid, existing?.id, existing?.version);
+    } else {
+      const latest = dataRef.current.contentPlans?.find(p => p.id === existing?.id);
+      if (existing && latest?.version !== existing.version) throw new Error("Konten sudah berubah. Buka kembali form.");
+      const now = new Date().toISOString();
+      saved = { ...valid, id: existing?.id ?? crypto.randomUUID(), version: (existing?.version ?? 0) + 1, createdAt: existing?.createdAt ?? now, updatedAt: now };
+    }
+    if (generation === sessionGeneration.current) setData(current => ({ ...current, contentPlans: [saved, ...(current.contentPlans ?? []).filter(p => p.id !== saved.id)] }));
+    return saved;
+  }
+  async function deleteContentPlan(plan: ContentPlan) {
+    if (!canManageContent(identity)) throw new Error("Akun ini hanya dapat membaca konten.");
+    const generation = sessionGeneration.current;
+    if (authMode === "live") {
+      if (!supabase || !liveContext) throw new Error("Sesi tidak tersedia.");
+      await persistContentPlanDelete(supabase, liveContext.workspaceId, plan.id, plan.version);
+    }
+    if (generation === sessionGeneration.current) setData(current => ({ ...current, contentPlans: (current.contentPlans ?? []).filter(p => p.id !== plan.id) }));
+  }
 
   const authenticate = async (action: "login" | "signup", name: string, username: string, email: string, whatsapp: string, pin: string) => {
     const demo = action === "login" && !supabase && demoLoginAllowed()
